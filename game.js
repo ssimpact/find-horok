@@ -1,0 +1,955 @@
+(() => {
+  "use strict";
+
+  const stages = window.ATLAS_STAGES;
+  const posesFor = scene => window.PLACE_POSES[scene.placeId];
+  const props = window.DODAM_PROPS;
+  const width = 1536;
+  const height = 1024;
+  const byId = id => document.getElementById(id);
+  const app = byId("app");
+  const gallery = byId("gallery");
+  const play = byId("play");
+  const viewport = byId("sceneViewport");
+  const canvas = byId("sceneCanvas");
+  const landscape = byId("sceneImage");
+  const poseLayer = byId("poseLayer");
+  const propLayer = byId("propLayer");
+  const checklist = byId("poseChecklist");
+  const densitySelect = byId("densitySelect");
+  const markers = byId("markers");
+  const dialog = byId("overlay");
+  const key = "hidden-korea.dodam.v4";
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
+  const action = (id, label, primary = false) => `<button type="button" data-action="${id}" class="modal-action${primary ? " primary" : ""}">${escapeHTML(label)}</button>`;
+  const stageById = id => stages.find(item => item.id === id);
+  const cities = [...new Set(stages.map(item => item.city))].sort((a,b) => a.localeCompare(b, "ko"));
+  const seoulOrder = new Map(
+    ["palace", "jamsil", "gangnam", "gwangjang", "seongsu", "mangwon", "hapjeong", "sm", "yg", "hybe"]
+      .map((id, index) => [id, index])
+  );
+  const places = new Map();
+  for (const scene of stages) {
+    if (!places.has(scene.placeId)) places.set(scene.placeId, []);
+    places.get(scene.placeId).push(scene);
+  }
+  const companion = scene => {
+    const pair = places.get(scene.placeId);
+    return pair[(pair.indexOf(scene) + 1) % pair.length];
+  };
+
+  function readStorage(name) {
+    try { return JSON.parse(localStorage.getItem(name)); }
+    catch { return null; }
+  }
+  const translations = window.ATLAS_I18N;
+  const searchField = byId("sceneSearch");
+  const normalizeText = value => value.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC")
+    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const sceneKeywords = new Map(stages.map(scene => {
+    const names = [scene.city, scene.place, scene.name];
+    for (const translation of Object.values(translations.content)) {
+      names.push(translation.cities[scene.city], translation.places[scene.placeId], translation.scenes[scene.id][0]);
+    }
+    return [scene.id, names.map(name => normalizeText(name).replaceAll(" ", "")).join(" ")];
+  }));
+  const localeKey = "hidden-korea.locale.v1";
+  const savedLocale = readStorage(localeKey);
+  function initialLocale() {
+    if (Object.hasOwn(translations.locales, savedLocale)) return savedLocale;
+    // Players from the Korean-default edition may have a journal but no language setting.
+    if (readStorage(key) || readStorage("hidden-korea.dodam.v3")) return "ko";
+    for (const tag of navigator.languages?.length ? navigator.languages : [navigator.language]) {
+      if (!tag) continue;
+      const preference = new Intl.Locale(tag);
+      const code = preference.language === "zh" ? "zh-" + preference.maximize().script : preference.language;
+      if (Object.hasOwn(translations.locales, code)) return code;
+    }
+    return "en";
+  }
+  let locale = initialLocale();
+  function rememberLocale() {
+    try { localStorage.setItem(localeKey, JSON.stringify(locale)); } catch {}
+  }
+  if (savedLocale !== locale) rememberLocale();
+  function t(key, vars = {}) {
+    return translations.ui[locale][key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+  }
+  const sceneText = scene => translations.content[locale].scenes[scene.id];
+  const cityName = city => locale === "ko" ? city : translations.content[locale].cities[city];
+  const placeName = scene => locale === "ko" ? scene.place : translations.content[locale].places[scene.placeId];
+  const poseLabels = scene => translations.poseLabels[locale][scene.placeId];
+  const poseTitle = scene => t("placePoses", { place: placeName(scene) });
+  const sceneName = scene => locale === "ko" ? scene.name : sceneText(scene)[0];
+  const sceneAlt = scene => locale === "ko" ? scene.alt : sceneText(scene)[1];
+  const sceneLetter = scene => locale === "ko" ? scene.letter : sceneText(scene)[2];
+  const spotHint = (scene, spot) => locale === "ko" ? spot.hint : sceneText(scene)[3 + scene.spots.indexOf(spot)];
+  const escapeHTML = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+
+  const staticTexts = {
+    ".skip": "skip", ".brand b": "brand", ".nav-item.active span": "explore", "#albumButton span:first-of-type": "journal",
+    "#helpButton span": "help", "#atlasTitle": "title", ".hero-eyebrow": "eyebrow", "#quickLabel": "quick",
+    "#noResultsText": "noMatches", "#resetSearch": "resetSearch", "#locationsTitle": "places",
+    "#playBack span": "places", "#sceneSwap span": "swap", ".density-control span": "density",
+    "#densitySelect option[value=normal]": "normal", "#densitySelect option[value=busy]": "busy", ".guide-copy small": "foundPoses",
+  };
+  const staticLabels = {
+    "#sceneSearch": "searchScenes", "#clearSearch": "clearSearch", ".brand": "home", ".masthead nav": "nav", "#albumButton": "journal", "#galleryGuide": "guide",
+    "#helpButton": "help", "#filters": "filter", "#play": "title",
+    "#playBack": "places", "#densitySelect": "density", "#arena": "arena", "#guideButton": "guide",
+    "#poseChecklist": "checklist", ".zoom-tools": "zoom", "[data-zoom=out]": "zoomOut",
+    "[data-zoom=in]": "zoomIn", "[data-zoom=fit]": "fit", "#zoomValue": "zoomValue", "#modalClose": "close",
+    "#clueNote": "hint", "#closeClue": "close",
+  };
+  function applyStaticText() {
+    searchField.placeholder = t("searchScenes");
+    document.documentElement.lang = locale;
+    document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
+    byId("galleryLocaleName").textContent = translations.locales[locale];
+    window.HorokFeedback?.setLanguage(locale);
+    for (const [selector, key] of Object.entries(staticTexts)) document.querySelector(selector).textContent = t(key);
+    for (const [selector, key] of Object.entries(staticLabels)) document.querySelector(selector).setAttribute("aria-label", t(key));
+    document.querySelector(".hero-copy p").replaceChildren(t("intro1") + " ", document.createElement("br"), t("intro2"));
+    document.querySelector('meta[name="description"]').content = t("intro1") + " " + t("intro2");
+    document.querySelector("[data-zoom=fit]").title = t("fit");
+    for (const select of document.querySelectorAll("#galleryLanguage, #playLanguage")) {
+      select.value = locale;
+      select.setAttribute("aria-label", t("language"));
+      select.title = t("language");
+    }
+    setFocusMode(focusMode);
+    updateSound();
+  }
+  function setupLanguages() {
+    for (const select of document.querySelectorAll("#galleryLanguage, #playLanguage")) {
+      select.replaceChildren(...Object.entries(translations.locales).map(([code, name]) => {
+        const option = new Option(name, code);
+        option.lang = code;
+        option.dir = code === "ar" ? "rtl" : "ltr";
+        return option;
+      }));
+      select.addEventListener("change", () => {
+        locale = select.value;
+        rememberLocale();
+        applyStaticText();
+        if (stage) {
+          updateSceneText(stage);
+          refreshProgress();
+          if (shownHint) updateClueNote();
+          if (activeMessage) byId("playMessage").textContent = activeMessage();
+        } else {
+          document.title = galleryTitle();
+          drawGallery();
+        }
+        if (dialog.open && redrawDialog) {
+          const expanded = [...dialog.querySelectorAll("details[open]")].map(el => el.dataset.place);
+          const scroll = dialog.scrollTop;
+          redrawDialog();
+          for (const details of dialog.querySelectorAll("details")) details.open = expanded.includes(details.dataset.place);
+          dialog.scrollTop = scroll;
+        }
+      });
+    }
+    applyStaticText();
+  }
+  const galleryTitle = () => `${t("brand")} · ${t("title")}`;
+  const previous = readStorage(key);
+  const previousEdition = readStorage("hidden-korea.dodam.v3");
+  const validStamps = data => Array.isArray(data?.stamps) ? data.stamps.filter(stageById) : [];
+  const stamps = new Set([...validStamps(previousEdition), ...validStamps(previous)]);
+  const rounds = {};
+  const viewedAt = {};
+  function mergeVisits(saved) {
+    for (const [id, time] of Object.entries(saved || {})) {
+      if (Number.isFinite(time) && time > (viewedAt[id] || 0) && stageById(id)) viewedAt[id] = time;
+    }
+  }
+  function mergeRounds(saved) {
+    for (const item of stages) {
+      const other = saved?.[item.id];
+      if (!Number.isSafeInteger(other?.turn) || other.turn < 0 || !Array.isArray(other.found)) continue;
+      const local = rounds[item.id];
+      if (local && local.turn > other.turn) continue;
+      const ids = new Set(other.found);
+      if (local?.turn === other.turn) local.found.forEach(id => ids.add(id));
+      rounds[item.id] = { turn: other.turn, found: posesFor(item).filter(p => ids.has(p.id)).map(p => p.id) };
+    }
+  }
+  mergeRounds(previous?.rounds);
+  for (const id of [...stamps, ...Object.keys(rounds)]) viewedAt[id] = 1;
+  mergeVisits(previous?.viewedAt);
+  const foundCount = id => rounds[id]?.found.length || 0;
+  const solved = id => foundCount(id) === posesFor(stageById(id)).length;
+  const densityValue = value => ["normal", "busy"].includes(value) ? value : null;
+  let densityPreference = densityValue(previous?.density);
+  const densityFor = item => densityPreference || (item.difficulty === "중상" ? "busy" : "normal");
+  let lastStage = stageById(previous?.lastStage || previousEdition?.lastStage)?.id || stages[0].id;
+  let sound = (previous || previousEdition || readStorage("hidden-korea.journey.v2") || readStorage("gyeongbokgung.postcard.v1"))?.sound === true;
+  function save() {
+    try {
+      const stored = readStorage(key);
+      validStamps(stored).forEach(id => stamps.add(id));
+      mergeRounds(stored?.rounds);
+      mergeVisits(stored?.viewedAt);
+      for (const item of stages) if (solved(item.id)) stamps.add(item.id);
+      localStorage.setItem(key, JSON.stringify({ stamps: [...stamps], rounds, viewedAt, lastStage, sound, density: densityPreference }));
+    } catch { /* The current hunt can continue when storage is unavailable. */ }
+  }
+  const v1Ids = ["musician", "parasol", "cat", "drum", "kite"];
+  function previousAlbum() {
+    const legacy = readStorage("hidden-korea.journey.v2");
+    const count = (value, allowed) => Array.isArray(value) ? allowed.filter(id => value.includes(id)).length : 0;
+    let items = 0, postcards = 0;
+    if (legacy) {
+      const oldStages = {
+        palace: ["musician", "fan-shopper", "shutter", "plum-skirt", "stone-beast"],
+        jeonju: ["crane-fan", "basket-pack", "bamboo-fan", "fruit-basket", "wooden-top"],
+        gamcheon: ["gamcheon-photographer", "gamcheon-cloth", "gamcheon-reader", "gamcheon-cat", "gamcheon-musician"],
+      };
+      for (const [name, ids] of Object.entries(oldStages)) {
+        const n = count(legacy.found?.[name], ids);
+        items += n;
+        if (n === ids.length || (name === "palace" && legacy.legacyPalacePostcard === true)) postcards++;
+      }
+      items += count(legacy.archived, v1Ids);
+    } else {
+      items = count(readStorage("gyeongbokgung.postcard.v1")?.found, v1Ids);
+      postcards = Number(items === v1Ids.length);
+    }
+    return items || postcards ? `<p class="old-record">${escapeHTML(t("legacy", { n: items, p: postcards }))}</p>` : "";
+  }
+
+  let city = "전체";
+  let featuredScene = null;
+  let galleryOrigin = null;
+  const galleryScenes = new Map();
+  let stage = null, selected = null, shownHint = null, focusMode = false;
+  let targets = [];
+  let hintTimer, missTimer, messageTimer, activeMessage;
+  let cover = 1, fit = 1, scale = 1, offset = { x: 0, y: 0 };
+  let viewWidth = 0, viewHeight = 0, cursor = null;
+  let dragged = false;
+  const pointers = new Map();
+  let audioContext;
+  const sounding = new Set();
+
+  function leastRecent(choices, shuffle = false) {
+    const oldest = Math.min(...choices.map(s => viewedAt[s.id] || 0));
+    const candidates = choices.filter(s => (viewedAt[s.id] || 0) === oldest);
+    return shuffle ? candidates[Math.floor(Math.random() * candidates.length)] : candidates[0];
+  }
+  function unfinishedScene(choices = stages) {
+    return choices.filter(s => viewedAt[s.id] && !solved(s.id))
+      .sort((a,b) => (viewedAt[b.id] || 0) - (viewedAt[a.id] || 0))[0];
+  }
+  function refreshFeatured() {
+    const eligible = city === "전체" ? stages : stages.filter(s => s.city === city);
+    featuredScene = leastRecent(eligible, true);
+  }
+  function refreshSuggestions() {
+    refreshFeatured();
+    for (const [id, group] of places) galleryScenes.set(id, leastRecent(group, true));
+  }
+
+  function compareDestinations([a], [b]) {
+    if (city === "전체") {
+      const rankA = seoulOrder.get(a.placeId) ?? seoulOrder.size;
+      const rankB = seoulOrder.get(b.placeId) ?? seoulOrder.size;
+      if (rankA !== rankB) return rankA - rankB;
+    }
+    return a.city.localeCompare(b.city, "ko") || a.place.localeCompare(b.place, "ko");
+  }
+  function drawResults() {
+    const query = normalizeText(searchField.value);
+    const words = query ? query.split(" ") : [];
+    const visible = [...places.values()].filter(group => city === "전체" || group[0].city === city)
+      .map(group => group.filter(scene => words.every(word => sceneKeywords.get(scene.id).includes(word))))
+      .filter(group => group.length)
+      .sort(compareDestinations);
+    byId("visibleCount").textContent = t("counts", { p: visible.length, s: visible.reduce((n, group) => n + group.length, 0) });
+    byId("clearSearch").hidden = !searchField.value;
+    byId("noResults").hidden = visible.length > 0;
+    byId("stageCards").hidden = !visible.length;
+    byId("stageCards").innerHTML = visible.map(group => {
+      const suggested = galleryScenes.get(group[0].placeId);
+      const s = unfinishedScene(group) || (group.includes(suggested) ? suggested : group[0]);
+      const count = foundCount(s.id);
+      const boards = places.get(s.placeId);
+      const earned = boards.filter(board => stamps.has(board.id)).length;
+      const status = count && !solved(s.id) ? t("progress", { n: count })
+        : earned ? t("stamps", { n: earned, max: boards.length }) : "";
+      const city = escapeHTML(cityName(s.city)), place = escapeHTML(placeName(s)), name = escapeHTML(sceneName(s));
+      const level = escapeHTML(t("difficulty", { level: t(densityFor(s)) }));
+      const state = status ? `<span class="stamp-mark">${icon(count && !solved(s.id) ? "circle" : "check")}${escapeHTML(status)}</span>` : "";
+      const links = group.filter(scene => scene.id !== s.id).map(scene => `<a class="scene-choice" href="#play/${scene.id}" data-stage="${scene.id}" aria-label="${place} · ${escapeHTML(sceneName(scene))}"><img src="${scene.image}" alt="" loading="lazy" draggable="false"><span>${escapeHTML(sceneName(scene))}</span>${icon("arrow-right")}</a>`).join("");
+      return `<article class="place-card"><div class="card-labels"><h3>${place}</h3><small class="card-meta">${city} · ${level}</small></div><a class="stage-card" href="#play/${s.id}" data-stage="${s.id}" data-place="${s.placeId}" aria-label="${place}, ${city} · ${name} · ${level}${status ? " · " + escapeHTML(status) : ""}"><span class="card-art"><img src="${s.image}" alt="" loading="lazy" draggable="false">${state}</span><span class="primary-scene"><span>${name}</span>${icon("arrow-right")}</span></a>${links}</article>`;
+    }).join("");
+  }
+  function drawGallery() {
+    byId("filters").innerHTML = ["전체", "서울", ...cities.filter(c => c !== "서울")].map(c => `<button class="filter-chip" type="button" data-city="${c}" aria-pressed="${city === c}">${escapeHTML(c === "전체" ? t("all") : cityName(c))}</button>`).join("");
+    byId("albumCount").textContent = stamps.size || "";
+    byId("albumButton").title = t("journal");
+    byId("heroLandscape").src = featuredScene.image;
+    const featuredPoses = posesFor(featuredScene), labels = poseLabels(featuredScene);
+    byId("poseCaption").textContent = poseTitle(featuredScene);
+    byId("galleryGuide").setAttribute("aria-label", poseTitle(featuredScene));
+    byId("galleryGuide").querySelectorAll("img").forEach((image, index) => {
+      image.src = featuredPoses[index].image;
+      image.alt = labels[index];
+    });
+    byId("featurePlace").textContent = placeName(featuredScene);
+    byId("featureScene").textContent = `${cityName(featuredScene.city)} · ${sceneName(featuredScene)}`;
+    const resume = unfinishedScene();
+    byId("resumeGame").hidden = !resume;
+    if (resume) {
+      byId("resumeThumb").src = resume.image;
+      byId("resumeLabel").textContent = t("resume", { place: placeName(resume), n: foundCount(resume.id) });
+      byId("resumeScene").textContent = sceneName(resume);
+    }
+    drawResults();
+  }
+  searchField.addEventListener("input", drawResults);
+  byId("clearSearch").addEventListener("click", () => {
+    searchField.value = "";
+    drawResults();
+    searchField.focus();
+  });
+  byId("resetSearch").addEventListener("click", () => {
+    searchField.value = "";
+    regionChanged(byId("filters").querySelector('[data-city="전체"]'));
+    searchField.focus();
+  });
+  function regionChanged(button) {
+    city = button.dataset.city;
+    if (city !== "전체" && featuredScene.city !== city) refreshFeatured();
+    if (location.hash === "#seoul" && city !== "서울") history.replaceState(null, "", "#locations");
+    drawGallery();
+    byId("filters").querySelector(`[data-city="${city}"]`).focus({ preventScroll: true });
+  }
+  byId("filters").addEventListener("click", e => {
+    const button = e.target.closest("[data-city]");
+    if (button) regionChanged(button);
+  });
+  byId("stageCards").addEventListener("click", e => {
+    const button = e.target.closest("[data-stage]");
+    if (!button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    visit(button.dataset.stage, button);
+  });
+  function nextUnvisited() {
+    if (stage && !stamps.has(companion(stage).id)) return companion(stage);
+    const remaining = stages.filter(s => !stamps.has(s.id));
+    return remaining.length ? leastRecent(remaining) : null;
+  }
+  byId("quickStart").addEventListener("click", e => visit(featuredScene.id, e.currentTarget));
+  byId("resumeGame").addEventListener("click", e => {
+    const resume = unfinishedScene();
+    if (resume) visit(resume.id, e.currentTarget);
+  });
+  byId("sceneSwap").addEventListener("click", () => visit(companion(stage).id));
+  function visit(id, origin = null) {
+    const chosen = stageById(id);
+    if (!chosen) return;
+    if (origin && !gallery.hidden) {
+      const selector = origin.id ? "#" + origin.id : `#stageCards [data-stage="${id}"]`;
+      galleryOrigin = { selector, y: window.scrollY };
+    }
+    if (solved(id)) {
+      rounds[id] = { turn: rounds[id].turn + 1, found: [] };
+      save();
+    }
+    if (dialog.open) dialog.close();
+    const hash = "#play/" + id;
+    if (location.hash === hash) showPlay(chosen);
+    else location.hash = hash;
+  }
+  function goHome() {
+    if (dialog.open) dialog.close();
+    if (location.hash.startsWith("#play/")) location.hash = "map";
+    else showGallery();
+  }
+  function route() {
+    const id = location.hash.startsWith("#play/") ? location.hash.slice(6) : "";
+    const chosen = stageById(id);
+    if (chosen) showPlay(chosen);
+    else {
+      if (location.hash === "#seoul") city = "서울";
+      showGallery();
+    }
+  }
+  window.addEventListener("hashchange", route);
+  byId("playBack").addEventListener("click", goHome);
+
+  function showGallery() {
+    const old = stage;
+    stage = null;
+    clearScene();
+    stopScore();
+    if (dialog.open) dialog.close();
+    if (document.fullscreenElement === app) document.exitFullscreen().catch(() => {});
+    setFocusMode(false);
+    document.body.classList.remove("view-playing");
+    play.hidden = true;
+    gallery.hidden = false;
+    document.title = galleryTitle();
+    if (!featuredScene || old || (city !== "전체" && featuredScene.city !== city)) refreshSuggestions();
+    drawGallery();
+    if (old) {
+      const origin = galleryOrigin && gallery.querySelector(galleryOrigin.selector);
+      const fallback = byId("stageCards").querySelector(`[data-place="${old.placeId}"]`) || byId("quickStart");
+      (origin && !origin.hidden ? origin : fallback).focus({ preventScroll: true });
+      if (galleryOrigin) window.scrollTo(0, galleryOrigin.y);
+      galleryOrigin = null;
+    }
+  }
+  function clearScene() {
+    clearHint();
+    clearTimeout(missTimer);
+    clearTimeout(messageTimer);
+    activeMessage = null;
+    byId("playMessage").textContent = "";
+    pointers.clear();
+    cursor = null;
+    dragged = false;
+    selected = null;
+    targets = [];
+    markers.replaceChildren();
+    poseLayer.replaceChildren();
+    propLayer.replaceChildren();
+  }
+  function showPlay(item) {
+    if (dialog.open) dialog.close();
+    closePlayOptions();
+    stopScore();
+    clearScene();
+    stage = item;
+    lastStage = item.id;
+    viewedAt[item.id] = Date.now();
+    rounds[item.id] ||= { turn: 0, found: [] };
+    save();
+    gallery.hidden = true;
+    play.hidden = false;
+    document.body.classList.add("view-playing");
+    byId("sceneSwap").hidden = places.get(item.placeId).length < 2;
+    landscape.src = item.image;
+    viewport.tabIndex = 0;
+    const poses = posesFor(item);
+    byId("guideImage").src = poses[0].image;
+    checklist.innerHTML = poses.map(p => `<button type="button" class="pose-chip" data-pose="${p.id}"><img alt="" src="${p.image}"><span class="pose-name"></span><span class="pose-state" aria-hidden="true">${icon("check")}</span></button>`).join("");
+    updateSceneText(item);
+    renderHabitat();
+    updateCamera(true);
+    const count = foundCount(item.id);
+    if (solved(item.id)) message("solvedMsg", 4200);
+    else if (count) message(() => t("resumeMsg", { n: count }), 3800);
+    else message("startMsg", 4800);
+    viewport.focus({ preventScroll: true });
+  }
+  function updateSceneText(item) {
+    const place = placeName(item), name = sceneName(item), city = cityName(item.city);
+    document.title = `${place} · ${name} · ${t("brand")}`;
+    byId("playPlace").textContent = place;
+    byId("playSceneName").textContent = name;
+    byId("playRegion").textContent = city;
+    byId("playOptions").setAttribute("aria-label", t("nav"));
+    byId("playOptions").title = t("nav");
+    landscape.alt = sceneAlt(item);
+    viewport.setAttribute("aria-label", t("viewport", { city, place }));
+    const swapTitle = t("swapTitle", { name: sceneName(companion(item)) });
+    byId("sceneSwap").title = swapTitle;
+    byId("sceneSwap").setAttribute("aria-label", swapTitle);
+    byId("guideButton").setAttribute("aria-label", poseTitle(item));
+    const labels = poseLabels(item);
+    [...checklist.children].forEach((chip, i) => { chip.querySelector(".pose-name").textContent = labels[i]; });
+  }
+  function sprite(layer, art, spot, height, className) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.draggable = false;
+    img.className = className;
+    img.src = art.image;
+    const width = height * art.aspect;
+    const left = spot.x - width * art.ax;
+    const top = spot.y - height * art.ay;
+    Object.assign(img.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+    layer.append(img);
+    return { img, left, top, width, height };
+  }
+  const hasFound = id => rounds[stage.id].found.includes(id);
+  function renderHabitat() {
+    const busy = densityFor(stage) === "busy";
+    densitySelect.value = busy ? "busy" : "normal";
+    propLayer.replaceChildren();
+    if (busy) {
+      for (const spot of stage.props) {
+        const placed = sprite(propLayer, props[spot.type], spot, spot.h, "scene-prop");
+        placed.img.dataset.prop = spot.type;
+      }
+    }
+    poseLayer.replaceChildren();
+    const groundSpots = stage.spots.length;
+    const rotation = (rounds[stage.id].turn + stages.indexOf(stage)) % groundSpots;
+    targets = posesFor(stage).map((pose, index) => {
+      const spot = stage.spots[(index + rotation) % groundSpots];
+      const placed = sprite(poseLayer, pose, spot, spot.h * (busy ? 1 : 1.10), "scene-pose");
+      placed.img.dataset.pose = pose.id;
+      const mask = Uint8Array.from(atob(pose.mask), char => char.charCodeAt(0));
+      return { pose, index, mask, spot, ...placed };
+    });
+    refreshProgress();
+  }
+  function hintTarget() {
+    return targets.find(t => t.pose.id === selected && !hasFound(selected)) || targets.find(t => !hasFound(t.pose.id));
+  }
+  function refreshProgress() {
+    const count = foundCount(stage.id);
+    if (selected && hasFound(selected)) selected = null;
+    const active = hintTarget()?.pose.id;
+    byId("poseCount").textContent = `${count} / ${targets.length}`;
+    const labels = poseLabels(stage);
+    for (const [i, button] of [...checklist.children].entries()) {
+      const id = button.dataset.pose;
+      const found = hasFound(id);
+      button.dataset.found = String(found);
+      button.setAttribute("aria-pressed", String(id === active));
+      button.setAttribute("aria-label", labels[i] + " · " + t(found ? "foundState" : "selectHint"));
+      button.querySelector(".pose-state").hidden = !found;
+    }
+    markers.querySelectorAll(".found-marker").forEach(element => element.remove());
+    for (const t of targets) {
+      t.img.dataset.found = String(hasFound(t.pose.id));
+      if (hasFound(t.pose.id)) foundMark(t);
+    }
+    labelButton(byId("clueButton"), t(count === targets.length ? "read" : shownHint === active ? "range" : "hint"));
+  }
+  function clearHint() {
+    clearTimeout(hintTimer);
+    shownHint = null;
+    byId("clueNote").hidden = true;
+    byId("clueText").textContent = "";
+    markers.querySelector(".hint-marker")?.remove();
+  }
+  function updateClueNote() {
+    const target = targets.find(item => item.pose.id === shownHint);
+    if (!target) return;
+    byId("clueNote").hidden = false;
+    byId("clueText").textContent = poseLabels(stage)[target.index] + " · " + spotHint(stage, target.spot);
+  }
+  byId("closeClue").addEventListener("click", () => {
+    clearHint();
+    refreshProgress();
+    byId("clueButton").focus({ preventScroll: true });
+  });
+  checklist.addEventListener("click", e => {
+    const chip = e.target.closest("button[data-pose]");
+    if (!chip) return;
+    const target = targets.find(t => t.pose.id === chip.dataset.pose);
+    clearHint();
+    if (hasFound(target.pose.id)) {
+      message(() => t("already", { pose: poseLabels(stage)[target.index] }), 2600);
+    } else {
+      selected = target.pose.id;
+      message(() => t("chosen", { pose: poseLabels(stage)[target.index] }), 3700);
+    }
+    refreshProgress();
+  });
+  densitySelect.addEventListener("change", () => {
+    if (!stage) return;
+    densityPreference = densityValue(densitySelect.value);
+    save();
+    clearHint();
+    renderHabitat();
+    message(densityPreference === "busy" ? "busyMsg" : "normalMsg", 3400);
+  });
+  window.addEventListener("storage", e => {
+    if (e.key !== key) return;
+    const latest = readStorage(key);
+    validStamps(latest).forEach(id => stamps.add(id));
+    mergeRounds(latest?.rounds);
+    mergeVisits(latest?.viewedAt);
+    densityPreference = densityValue(latest?.density);
+    if (latest) sound = latest.sound === true;
+    updateSound();
+    if (stage) { clearHint(); renderHabitat(); }
+    else { refreshSuggestions(); drawGallery(); }
+  });
+  function message(value, duration = 0) {
+    clearTimeout(messageTimer);
+    const status = byId("playMessage");
+    activeMessage = typeof value === "function" ? value : () => t(value);
+    status.textContent = activeMessage();
+    if (duration) messageTimer = setTimeout(() => { activeMessage = null; status.textContent = ""; }, duration);
+  }
+  function labelButton(button, label) {
+    const text = button.querySelector("[data-label], span:not(.icon)");
+    if (text) text.textContent = label;
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+
+  const optionsToggle = byId("playOptions");
+  const optionsPanel = byId("sceneOptions");
+  function closePlayOptions(restoreFocus = false) {
+    if (optionsToggle.getAttribute("aria-expanded") !== "true") return;
+    optionsToggle.setAttribute("aria-expanded", "false");
+    if (restoreFocus) optionsToggle.focus({ preventScroll: true });
+  }
+  optionsToggle.addEventListener("click", () => {
+    optionsToggle.setAttribute("aria-expanded", String(optionsToggle.getAttribute("aria-expanded") !== "true"));
+  });
+  document.addEventListener("pointerdown", e => {
+    if (!optionsPanel.contains(e.target) && !optionsToggle.contains(e.target)) closePlayOptions();
+  });
+  document.addEventListener("focusin", e => {
+    if (!optionsPanel.contains(e.target) && e.target !== optionsToggle) closePlayOptions();
+  });
+  play.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || optionsToggle.getAttribute("aria-expanded") !== "true") return;
+    e.stopPropagation();
+    closePlayOptions(true);
+  });
+  byId("fullscreenButton").addEventListener("click", () => closePlayOptions(true));
+
+  let redrawDialog;
+  function openDialog(title, content) {
+    byId("modalTitle").textContent = title;
+    byId("modalContent").innerHTML = content;
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+    byId("modalClose").focus();
+  }
+  byId("modalClose").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => { stopScore(); if (!dialog.open) redrawDialog = null; });
+  function poseGuide(scene, interactive = false) {
+    const labels = poseLabels(scene);
+    return `<ul class="pose-guide-list">${posesFor(scene).map((pose, i) => {
+      const illustration = `<img src="${pose.image}" alt=""><span>${escapeHTML(labels[i])}</span>`;
+      if (!interactive) return `<li>${illustration}</li>`;
+      const found = hasFound(pose.id);
+      const state = found ? "foundState" : "selectHint";
+      const label = escapeHTML(labels[i] + " · " + t(state));
+      const check = found ? `<i class="pose-state" aria-hidden="true">${icon("check")}</i>` : "";
+      return `<li><button type="button" data-guide-pose="${pose.id}" aria-label="${label}">${illustration}${check}</button></li>`;
+    }).join("")}</ul>`;
+  }
+  function guide() {
+    redrawDialog = guide;
+    const scene = stage || featuredScene;
+    openDialog(poseTitle(scene), `${poseGuide(scene, Boolean(stage))}<p>${escapeHTML(t("guideText"))}</p><div class="modal-actions">${action("close", t(stage ? "backScene" : "ok"), true)}</div>`);
+  }
+  byId("guideButton").addEventListener("click", guide);
+  byId("galleryGuide").addEventListener("click", guide);
+  function help() {
+    redrawDialog = help;
+    const instructions = ["help1", "help2", "help3"].map(key => `<p>${escapeHTML(t(key))}</p>`).join("");
+    openDialog(t("help"), `${poseGuide(stage || featuredScene)}${instructions}<div class="modal-actions">${action("close", t("ok"), true)}</div>`);
+  }
+  byId("helpButton").addEventListener("click", help);
+  function album() {
+    redrawDialog = album;
+    const openPlace = (stage || stageById(lastStage)).placeId;
+    const groups = [...places.values()].map(group => {
+      const cards = group.map(s => `<button type="button" class="album-entry" data-album="${s.id}" data-found="${stamps.has(s.id)}"><img class="album-thumb" loading="lazy" src="${s.image}" alt=""><span class="album-name">${escapeHTML(sceneName(s))}</span><small class="album-state">${escapeHTML(stamps.has(s.id) ? t("read") : foundCount(s.id) ? t("progress", { n: foundCount(s.id) }) : t("goFind"))}</small></button>`).join("");
+      const first = group[0];
+      const collected = group.filter(s => stamps.has(s.id)).length;
+      return `<details class="album-place" data-place="${first.placeId}" ${first.placeId === openPlace ? "open" : ""}><summary>${escapeHTML(placeName(first))}<small>${escapeHTML(t("stamps", { n: collected, max: group.length }))}</small></summary><div class="album-grid">${cards}</div></details>`;
+    });
+    openDialog(t("album"), `<div class="album-total"><strong>${escapeHTML(t("stamps", { n: stamps.size, max: stages.length }))}</strong><progress aria-hidden="true" value="${stamps.size}" max="${stages.length}"></progress></div>${groups.join("")}${previousAlbum()}`);
+  }
+  byId("albumButton").addEventListener("click", album);
+  function postcard(item, celebrate) {
+    const next = nextUnvisited();
+    redrawDialog = () => postcard(item, celebrate);
+    const seal = '<svg class="postcard-seal" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="2" fill="currentColor"/><g fill="#fff4de"><ellipse cx="12" cy="17" rx="3" ry="4" transform="rotate(-22 12 17)"/><ellipse cx="19" cy="13" rx="3" ry="4"/><ellipse cx="26.5" cy="15" rx="3" ry="4" transform="rotate(20 26.5 15)"/><path d="M10 27c0-3 3-4 5-7 3-4 6-3 8 0 2 3 6 5 6 8 0 4-3 4-6 3-3-1-5-1-8 0-3 1-5 0-5-4Z"/></g></svg>';
+    const actions = celebrate
+      ? action("home", t("places")) + (next ? action("next", t("next", { name: next.placeId === item.placeId ? sceneName(next) : placeName(next) }), true) : action("album", t("completeAlbum"), true))
+      : action("album", t("album")) + action("again", t("again"), true);
+    const encore = stamps.size === stages.length && window.AudioContext ? action("encore", t("encore")) : "";
+    const info = [placeName(item), sceneName(item), t("stamps", { n: stamps.size, max: stages.length })].map(escapeHTML).join(" · ");
+    openDialog(celebrate ? t("celebrate") : t("from", { place: placeName(item) }), `<div class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${item.image}" alt="">${seal}</div><div class="postcard-text"><small>${info}</small><p>${escapeHTML(sceneLetter(item))}</p></div></div>${encore}<div class="modal-actions">${actions}</div>`);
+  }
+  dialog.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button) {
+      if (event.target === dialog) {
+        const r = dialog.getBoundingClientRect();
+        if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close();
+      }
+      return;
+    }
+    if (button.dataset.guidePose) {
+      const target = [...checklist.children].find(chip => chip.dataset.pose === button.dataset.guidePose);
+      if (target) {
+        dialog.close();
+        target.focus({ preventScroll: true });
+        target.click();
+      }
+      return;
+    }
+    if (button.dataset.album) {
+      const item = stageById(button.dataset.album);
+      if (stamps.has(item.id)) postcard(item, false);
+      else visit(item.id);
+      return;
+    }
+    switch (button.dataset.action) {
+      case "close": dialog.close(); break;
+      case "home": goHome(); break;
+      case "next": { const next = nextUnvisited(); if (next) visit(next.id); break; }
+      case "again": visit(byId("modalContent").querySelector("[data-postcard]").dataset.postcard); break;
+      case "album": album(); break;
+      case "encore": playScore(true); break;
+    }
+  });
+
+  function paint() {
+    const constrain = (p, visible, full) => full <= visible ? (visible - full)/2 : clamp(p, visible - full, 0);
+    offset.x = constrain(offset.x, viewWidth, width * scale);
+    offset.y = constrain(offset.y, viewHeight, height * scale);
+    canvas.style.transform = `translate(${offset.x}px,${offset.y}px) scale(${scale})`;
+    byId("zoomValue").textContent = `${Math.round(100 * scale / cover)}%`;
+    for (const button of play.querySelectorAll("[data-zoom]")) {
+      button.disabled = (button.dataset.zoom === "in" && scale >= cover*3-.0001)
+        || (button.dataset.zoom === "out" && scale <= fit+.0001);
+    }
+  }
+  function world(p) { return { x: (p.x - offset.x)/scale, y: (p.y - offset.y)/scale }; }
+  function updateCamera(reset) {
+    if (!stage || !viewport.clientWidth || !viewport.clientHeight) return;
+    const center = reset ? { x: width/2, y: height/2 } : world({ x: viewWidth/2, y: viewHeight/2 });
+    const factor = reset ? 1 : scale / cover;
+    const wasFit = !reset && Math.abs(scale-fit)<.0001 && fit < cover-.0001;
+    viewWidth = viewport.clientWidth;
+    viewHeight = viewport.clientHeight;
+    fit = Math.min(viewWidth/width, viewHeight/height);
+    cover = Math.max(viewWidth/width, viewHeight/height);
+    scale = wasFit ? fit : clamp(factor * cover, fit, cover*3);
+    offset = { x: viewWidth/2 - center.x*scale, y: viewHeight/2 - center.y*scale };
+    paint();
+  }
+  new ResizeObserver(() => updateCamera(false)).observe(viewport);
+  function changeZoom(value, anchor = { x:viewWidth/2, y:viewHeight/2 }, previousAnchor = anchor) {
+    const fixed = world(previousAnchor);
+    scale = clamp(value, fit, cover*3);
+    offset = { x: anchor.x-fixed.x*scale, y: anchor.y-fixed.y*scale };
+    paint();
+  }
+  play.querySelectorAll("[data-zoom]").forEach(button => button.addEventListener("click", () => {
+    if (button.dataset.zoom === "fit") changeZoom(fit);
+    else changeZoom(scale * (button.dataset.zoom === "in" ? 1.4 : 1/1.4));
+  }));
+  const local = e => {
+    const r = viewport.getBoundingClientRect();
+    return { x:e.clientX-r.left-viewport.clientLeft, y:e.clientY-r.top-viewport.clientTop };
+  };
+  viewport.addEventListener("wheel", e => {
+    e.preventDefault();
+    const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewHeight : 1);
+    changeZoom(scale * Math.exp(-clamp(delta, -200, 200)*.0025), local(e));
+  }, { passive:false });
+  const pinch = () => {
+    const [a,b] = pointers.values();
+    return { distance: Math.max(1, Math.hypot(a.x-b.x, a.y-b.y)), center: {x:(a.x+b.x)/2, y:(a.y+b.y)/2} };
+  };
+  viewport.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || pointers.size >= 2) return;
+    const p = local(e);
+    dragged = pointers.size > 0;
+    pointers.set(e.pointerId, { ...p, origin:p });
+    viewport.setPointerCapture(e.pointerId);
+    cursor = null;
+    markers.querySelector(".cursor-marker")?.remove();
+  });
+  viewport.addEventListener("pointermove", e => {
+    const old = pointers.get(e.pointerId);
+    if (!old) return;
+    const p = local(e);
+    const prior = pointers.size === 2 ? pinch() : null;
+    pointers.set(e.pointerId, { ...p, origin:old.origin });
+    if (prior) {
+      const pair = pinch();
+      changeZoom(scale * pair.distance / prior.distance, pair.center, prior.center);
+    } else {
+      if (Math.hypot(p.x-old.origin.x,p.y-old.origin.y)>4) dragged = true;
+      if (dragged) {
+        offset.x += p.x-old.x;
+        offset.y += p.y-old.y;
+        paint();
+      }
+    }
+  });
+  viewport.addEventListener("pointerup", e => pointers.delete(e.pointerId));
+  viewport.addEventListener("lostpointercapture", e => pointers.delete(e.pointerId));
+  viewport.addEventListener("pointercancel", e => { pointers.delete(e.pointerId); dragged = true; });
+
+  // Compact alpha masks keep hit testing on the illustrated pixels, including in an offline file.
+  const maskSide = 48;
+  function hitsPose(point, target) {
+    const u = (point.x - target.left) / target.width;
+    const v = (point.y - target.top) / target.height;
+    const padding = Math.min(target.height * .12, (matchMedia("(pointer:coarse)").matches ? 5 : 2) / scale);
+    const dx = padding / target.width, dy = padding / target.height;
+    if (u < -dx || u > 1 + dx || v < -dy || v > 1 + dy) return false;
+    const bits = target.mask;
+    const startX = Math.max(0, Math.floor((u - dx) * maskSide));
+    const endX = Math.min(maskSide - 1, Math.floor((u + dx) * maskSide));
+    const startY = Math.max(0, Math.floor((v - dy) * maskSide));
+    const endY = Math.min(maskSide - 1, Math.floor((v + dy) * maskSide));
+    for (let row = startY; row <= endY; row++) {
+      for (let col = startX; col <= endX; col++) {
+        const bit = row * maskSide + col;
+        if (bits[bit >> 3] & (128 >> (bit & 7))) return true;
+      }
+    }
+    return false;
+  }
+  function targetCenter(target) {
+    return { x: target.left + target.width * target.pose.hit[0], y: target.top + target.height * target.pose.hit[1] };
+  }
+  function mark(type, point, size, content="") {
+    if (type !== "found") markers.querySelector("." + type + "-marker")?.remove();
+    const element = document.createElement("span");
+    element.className = "map-marker "+type+"-marker";
+    Object.assign(element.style, { left:point.x+"px", top:point.y+"px", width:size+"px", height:size+"px" });
+    element.innerHTML = content;
+    markers.append(element);
+    return element;
+  }
+  function foundMark(target) {
+    const marker = mark("found", targetCenter(target), target.height * 1.35);
+    marker.dataset.pose = target.pose.id;
+  }
+  function search(point) {
+    if (!stage || !landscape.complete || !landscape.naturalWidth || targets.some(t => !t.img.complete || !t.img.naturalWidth)) {
+      message("loading");
+      return;
+    }
+    if (point.x<0 || point.y<0 || point.x>width || point.y>height) return;
+    const target = targets.find(t => hitsPose(point, t));
+    if (!target) {
+      if (solved(stage.id)) { message("finished", 3200); return; }
+      mark("miss",point,Math.max(12,20/scale));
+      clearTimeout(missTimer);
+      missTimer = setTimeout(() => markers.querySelector(".miss-marker")?.remove(),600);
+      message("miss", 4000);
+      return;
+    }
+    if (hasFound(target.pose.id)) {
+      message(() => t("already", { pose: poseLabels(stage)[target.index] }), 2600);
+      return;
+    }
+    rounds[stage.id].found.push(target.pose.id);
+    if (solved(stage.id)) stamps.add(stage.id);
+    save();
+    clearHint();
+    refreshProgress();
+    message(() => t("foundMsg", { pose: poseLabels(stage)[target.index], n: foundCount(stage.id) }), 3300);
+    if (sound) playScore(false);
+    if (solved(stage.id)) postcard(stage, true);
+  }
+  viewport.addEventListener("click", e => {
+    if (!dragged && !pointers.size && e.button === 0) search(world(local(e)));
+  });
+  byId("clueButton").addEventListener("click", () => {
+    if (solved(stage.id)) { postcard(stage, true); return; }
+    const target = hintTarget();
+    selected = target.pose.id;
+    if (shownHint === selected) {
+      const point = targetCenter(target);
+      const area = { x:clamp(Math.round(point.x/185)*185,100,width-100), y:clamp(Math.round(point.y/135)*135,95,height-95) };
+      const viewingScale = Math.min(scale,cover);
+      scale = Math.max(viewingScale,fit);
+      offset = {x:viewWidth/2-area.x*scale,y:viewHeight/2-area.y*scale};
+      paint();
+      mark("hint",area,296);
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => markers.querySelector(".hint-marker")?.remove(),8000);
+    }
+    shownHint = selected;
+    clearTimeout(messageTimer);
+    activeMessage = null;
+    byId("playMessage").textContent = "";
+    updateClueNote();
+    refreshProgress();
+  });
+  viewport.addEventListener("keydown", e => {
+    const steps = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+    if (e.key!==" " && e.key!=="Enter" && !steps[e.key]) return;
+    e.preventDefault();
+    cursor ||= world({x:viewWidth/2,y:viewHeight/2});
+    if (!steps[e.key]) { search(cursor); return; }
+    const [dx,dy] = steps[e.key];
+    const stride = (e.shiftKey ? 5 : 28)/scale;
+    cursor = {x:clamp(cursor.x+dx*stride,0,width),y:clamp(cursor.y+dy*stride,0,height)};
+    const margin = Math.min(64,viewWidth/5,viewHeight/5);
+    const sx = offset.x+cursor.x*scale, sy = offset.y+cursor.y*scale;
+    offset.x += clamp(sx,margin,viewWidth-margin)-sx;
+    offset.y += clamp(sy,margin,viewHeight-margin)-sy;
+    paint();
+    mark("cursor",cursor,24/scale,"+");
+  });
+  viewport.addEventListener("blur", () => { cursor = null; markers.querySelector(".cursor-marker")?.remove(); });
+
+  function setFocusMode(value) {
+    focusMode = value;
+    app.classList.toggle("focus-mode", value);
+    const full = Boolean(document.fullscreenElement || value);
+    const button = byId("fullscreenButton");
+    labelButton(button, t(full ? "exitFull" : "full"));
+    button.setAttribute("aria-pressed",String(full));
+  }
+  document.addEventListener("fullscreenchange", () => setFocusMode(false));
+  byId("fullscreenButton").addEventListener("click", async () => {
+    if (document.fullscreenElement === app) { await document.exitFullscreen(); return; }
+    if (focusMode) { setFocusMode(false); return; }
+    if (app.requestFullscreen) {
+      try { await app.requestFullscreen(); return; } catch { /* Embedded frames can restrict native fullscreen. */ }
+    }
+    setFocusMode(true);
+  });
+  window.addEventListener("keydown", e => { if (e.key==="Escape" && focusMode && !dialog.open) setFocusMode(false); });
+
+  function stopScore() {
+    for (const oscillator of sounding) { oscillator.disconnect(); oscillator.stop(); }
+    sounding.clear();
+  }
+  function playScore(encore) {
+    if (!window.AudioContext) return;
+    stopScore();
+    audioContext ||= new AudioContext();
+    if (audioContext.state==="suspended") void audioContext.resume().catch(() => {});
+    const motif = [[329.63,0,.28],[392,.34,.16],[440,.55,.45],[392,1.08,.32]];
+    const notes = encore ? [...motif,[293.66,1.62,.24],[329.63,1.93,.18],[392,2.18,.36],[261.63,2.66,.74]] : [[659.25,0,.17],[880,.10,.21]];
+    for (const [frequency,delay,duration] of notes) {
+      const start = audioContext.currentTime + delay + .015;
+      const oscillator = audioContext.createOscillator(), gain = audioContext.createGain();
+      oscillator.type = encore ? "triangle" : "sine";
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(.0001,start);
+      gain.gain.exponentialRampToValueAtTime(.06,start+.015);
+      gain.gain.exponentialRampToValueAtTime(.0001,start+duration);
+      oscillator.connect(gain).connect(audioContext.destination);
+      sounding.add(oscillator);
+      oscillator.onended = () => { sounding.delete(oscillator); oscillator.disconnect(); gain.disconnect(); };
+      oscillator.start(start);
+      oscillator.stop(start+duration+.01);
+    }
+  }
+  function updateSound() {
+    const button = byId("soundButton");
+    labelButton(button, t(sound ? "soundOff" : "soundOn"));
+    button.setAttribute("aria-pressed",String(sound));
+    button.querySelector("use")?.setAttribute("href",sound ? "#i-sound" : "#i-muted");
+  }
+  byId("soundButton").addEventListener("click", () => {
+    sound = !sound;
+    updateSound();
+    save();
+    if (sound) playScore(false); else stopScore();
+  });
+  setupLanguages();
+  route();
+})();
+
+
