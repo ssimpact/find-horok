@@ -684,9 +684,16 @@
     const next = nextUnvisited();
     redrawDialog = () => postcard(item, celebrate);
     const seal = '<svg class="postcard-seal" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="2" fill="currentColor"/><g fill="#fff4de"><ellipse cx="12" cy="17" rx="3" ry="4" transform="rotate(-22 12 17)"/><ellipse cx="19" cy="13" rx="3" ry="4"/><ellipse cx="26.5" cy="15" rx="3" ry="4" transform="rotate(20 26.5 15)"/><path d="M10 27c0-3 3-4 5-7 3-4 6-3 8 0 2 3 6 5 6 8 0 4-3 4-6 3-3-1-5-1-8 0-3 1-5 0-5-4Z"/></g></svg>';
-    const actions = celebrate
-      ? action("home", t("places")) + (next ? action("album", t("journal")) + action("next", t("next", { name: next.placeId === item.placeId ? sceneName(next) : placeName(next) }), true) : action("album", t("completeAlbum"), true))
-      : action("album", t("album")) + action("again", t("again"), true);
+    let actions = action("again", t("again"), true) + action("album", t("album"));
+    if (celebrate) {
+      if (next) {
+        const destination = next.placeId === item.placeId ? sceneName(next) : placeName(next);
+        actions = action("next", t("next", { name: destination }), true) + action("album", t("journal"));
+      } else {
+        actions = action("album", t("completeAlbum"), true);
+      }
+      actions += action("home", t("places"));
+    }
     const encore = stamps.size === stages.length && window.AudioContext ? action("encore", t("encore")) : "";
     const collection = t("stamps", { n: stamps.size, max: stages.length });
     openDialog(celebrate ? t("celebrate") : t("from", { place: placeName(item) }), `<figure class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${item.image}" alt="">${seal}</div><figcaption class="postcard-text"><div class="postcard-meta"><strong>${escapeHTML(placeName(item))}</strong><small>${escapeHTML(collection)}</small></div><span class="postcard-scene">${escapeHTML(sceneName(item))}</span><p>${escapeHTML(sceneLetter(item))}</p></figcaption></figure>${encore}<div class="modal-actions postcard-actions">${actions}</div>`);
