@@ -112,6 +112,8 @@ html[lang=ko] #atlasTitle { word-break: keep-all; }
 }
 @media (max-width: 820px) {
   .spread-tools { flex-wrap: wrap; gap: 0 15px; padding-block: 6px; }
+  #poseCaption { font-size: 1.125rem; }
+  #poseCue { font-size: 1rem; line-height: 1.55; color: var(--ink); }
   .spread-actions { margin-inline-start: auto; flex-wrap: wrap; gap: 2px 16px; }
 }
 @media (max-width: 620px) {
@@ -120,11 +122,9 @@ html[lang=ko] #atlasTitle { word-break: keep-all; }
   #atlasTitle { font-size: clamp(24px,5.7vw,34px); }
   .feature-action { width: 51px; min-height: 51px; padding: 6px; font-size: 12px; }
   .spread-tools { display: grid; grid-template-columns: minmax(0,1fr); }
-  .pose-sheet { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "caption caption" "samples loupe"; width: 100%; justify-content: start; gap: 3px 9px; padding-block: 4px; }
-  .pose-caption { grid-area: caption; max-width: none; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+  .pose-sheet { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "caption caption" "samples loupe"; width: 100%; justify-content: start; gap: 6px 9px; padding-block: 4px; }
+  .pose-caption { grid-area: caption; max-width: none; gap: 3px; }
   html[lang=ko] .pose-caption { word-break: keep-all; }
-  #poseCaption { font-size: 14px; }
-  #poseCue { font-size: 12px; }
   .pose-samples { grid-area: samples; gap: 8px; }
   .pose-samples img { width: clamp(32px,9.6vw,43px); height: 40px; }
   .pose-sheet > .icon { grid-area: loupe; justify-self: start; width: 15px; }
