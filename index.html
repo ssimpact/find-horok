@@ -4768,9 +4768,9 @@ window.DODAM_PROPS = {
     <div id="gallery">
       <a class="skip" href="#locations">명소 목록으로 이동</a>
       <header class="masthead"><div class="container header-inner">
-        <a class="brand" href="#" aria-label="숨은기행 홈"><img src="icon.svg" alt="" width="36" height="36"><span><b>숨은기행</b><small>HIDDEN KOREA</small></span></a>
+        <a class="brand" href="#" aria-label="숨은기행 홈"><img src="icon.svg" alt="" width="36" height="36"><span><b>숨은기행</b></span></a>
         <nav aria-label="주요 메뉴">
-          <a class="nav-item active" href="#locations"><span>명소 탐험</span></a>
+          <a class="nav-item active" href="#locations"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span>명소 탐험</span></a>
           <button type="button" id="albumButton" class="nav-item"><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>여행 수첩</span><span id="albumCount" class="count">0</span></button>
           
         </nav>
@@ -4821,10 +4821,11 @@ window.DODAM_PROPS = {
         <button id="playBack" type="button" class="back-action" aria-label="명소 선택"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span>명소 선택</span></button>
         <div class="play-heading"><span id="playRegion"></span><div class="scene-heading"><h1 id="playPlace" tabindex="-1"></h1><small id="playSceneName"></small></div></div>
         <div class="head-actions">
-          <label class="language-control" for="playLanguage"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><select id="playLanguage" aria-label="언어"><option value="ko">한국어</option></select></label>
-          
+          <label class="language-control play-language" for="playLanguage"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span id="playLocaleName" aria-hidden="true">한국어</span><select id="playLanguage" aria-label="언어"><option value="ko">한국어</option></select></label>
           <button type="button" id="playOptions" class="icon-button" aria-label="주요 메뉴" aria-expanded="false" aria-controls="sceneOptions"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g></svg></button>
           <div id="sceneOptions">
+            <button type="button" id="playHelp" class="icon-button" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span>게임 방법</span></button>
+            
             <button type="button" id="sceneSwap" aria-label="같은 명소의 다른 풍경 열기"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span>다른 풍경</span></button>
             <label for="densitySelect" class="density-control"><span>그림 복잡도</span><select id="densitySelect" aria-label="그림 복잡도"><option value="normal">중</option><option value="busy">중상</option></select></label>
             <button type="button" id="soundButton" class="icon-button" aria-label="효과음 켜기"><svg class="icon" aria-hidden="true"><use href="#i-muted"/></svg><span></span></button>
@@ -4840,17 +4841,17 @@ window.DODAM_PROPS = {
       </section>
       <aside id="clueNote" hidden>
         <svg class="icon" aria-hidden="true"><use href="#i-bulb"/></svg>
-        <p id="clueText" role="status" aria-live="polite"></p>
+        <p id="clueText" role="status" aria-live="polite"><strong id="cluePose"></strong><span id="clueDetail"></span></p>
         <button id="closeClue" type="button" aria-label="닫기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       </aside>
       <footer class="play-tools">
-        <button type="button" id="guideButton" class="mini-guide" aria-label="찾을 다섯 자세 크게 보기" aria-describedby="poseCount">
-          <span class="guide-avatar"><img id="guideImage" alt=""><i class="guide-loupe" aria-hidden="true"><svg class="icon"><use href="#i-search"/></svg></i></span>
+        <button type="button" id="guideButton" class="mini-guide" aria-haspopup="dialog" aria-label="찾을 다섯 자세 크게 보기" aria-describedby="poseCount">
+          <svg class="icon guide-book" aria-hidden="true"><use href="#i-book"/></svg>
           <span class="guide-copy"><small>찾은 자세</small><strong id="poseCount" aria-live="polite">0 / 5</strong></span>
         </button>
         <div id="poseChecklist" role="group" aria-label="찾을 다섯 자세. 선택한 자세의 힌트를 볼 수 있어요."></div>
         <div class="tools-right">
-          <button id="clueButton" class="clue-action" type="button"><svg class="icon" aria-hidden="true"><use href="#i-bulb"/></svg><span>힌트</span></button>
+          <button id="clueButton" class="clue-action" type="button" aria-controls="clueNote"><svg class="icon" aria-hidden="true"><use href="#i-bulb"/></svg><span>힌트</span></button>
           <div class="zoom-tools" role="group" aria-label="그림 배율">
             <button type="button" data-zoom="out" aria-label="축소"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
             <output id="zoomValue" aria-label="현재 배율">100%</output>

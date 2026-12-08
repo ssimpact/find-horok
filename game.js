@@ -282,13 +282,20 @@
       const city = escapeHTML(cityName(s.city)), place = escapeHTML(placeName(s)), name = escapeHTML(sceneName(s));
       const level = escapeHTML(t("difficulty", { level: t(densityFor(s)) }));
       const state = status ? `<span class="stamp-mark">${icon(count && !solved(s.id) ? "circle" : "check")}${escapeHTML(status)}</span>` : "";
-      const links = group.filter(scene => scene.id !== s.id).map(scene => `<a class="scene-choice" href="#play/${scene.id}" data-stage="${scene.id}" aria-label="${place} · ${escapeHTML(sceneName(scene))}"><img src="${scene.image}" alt="" loading="lazy" draggable="false"><span>${escapeHTML(sceneName(scene))}</span>${icon("arrow-right")}</a>`).join("");
-      return `<article class="place-card"><div class="card-labels"><h3>${place}</h3><small class="card-meta">${city} · ${level}</small></div><a class="stage-card" href="#play/${s.id}" data-stage="${s.id}" data-place="${s.placeId}" aria-label="${place}, ${city} · ${name} · ${level}${status ? " · " + escapeHTML(status) : ""}"><span class="card-art"><img src="${s.image}" alt="" loading="lazy" draggable="false">${state}</span><span class="primary-scene"><span>${name}</span>${icon("arrow-right")}</span></a>${links}</article>`;
+      const links = group.filter(scene => scene.id !== s.id).map(scene => `<a class="scene-choice" href="#play/${scene.id}" data-stage="${scene.id}" aria-label="${place} · ${escapeHTML(sceneName(scene))}">${icon("map")}<span>${escapeHTML(sceneName(scene))}</span>${icon("arrow-right")}</a>`).join("");
+      return `<article class="place-card">
+        <a class="stage-card" href="#play/${s.id}" data-stage="${s.id}" data-place="${s.placeId}" aria-label="${place}, ${city} · ${name} · ${level}${status ? " · " + escapeHTML(status) : ""}">
+          <div class="card-labels"><h3>${place}</h3><small class="card-meta">${city} · ${level}</small></div>
+          <span class="card-art"><img src="assets/card-${s.id}.webp" alt="" loading="lazy" draggable="false">${state}</span>
+          <span class="primary-scene"><span>${name}</span>${icon("arrow-right")}</span>
+        </a>${links}
+      </article>`;
     }).join("");
   }
   function drawGallery() {
     byId("filters").innerHTML = ["전체", "서울", ...cities.filter(c => c !== "서울")].map(c => `<button class="filter-chip" type="button" data-city="${c}" aria-pressed="${city === c}">${escapeHTML(c === "전체" ? t("all") : cityName(c))}</button>`).join("");
-    byId("albumCount").textContent = stamps.size || "";
+    byId("albumCount").textContent = `${stamps.size}/${stages.length}`;
+    byId("albumButton").setAttribute("aria-label", `${t("journal")} · ${t("stamps", { n: stamps.size, max: stages.length })}`);
     byId("albumButton").title = t("journal");
     byId("heroLandscape").src = featuredScene.image;
     const featuredPoses = posesFor(featuredScene), labels = poseLabels(featuredScene);
@@ -435,7 +442,6 @@
     landscape.src = item.image;
     viewport.tabIndex = 0;
     const poses = posesFor(item);
-    byId("guideImage").src = poses[0].image;
     checklist.innerHTML = poses.map(p => `<button type="button" class="pose-chip" data-pose="${p.id}"><img alt="" src="${p.image}"><span class="pose-name"></span><span class="pose-state" aria-hidden="true">${icon("check")}</span></button>`).join("");
     updateSceneText(item);
     renderHabitat();
@@ -452,8 +458,10 @@
     byId("playPlace").textContent = place;
     byId("playSceneName").textContent = name;
     byId("playRegion").textContent = city;
+    byId("playLocaleName").textContent = translations.locales[locale];
     byId("playOptions").setAttribute("aria-label", t("nav"));
     byId("playOptions").title = t("nav");
+    labelButton(byId("playHelp"), t("help"));
     landscape.alt = sceneAlt(item);
     viewport.setAttribute("aria-label", t("viewport", { city, place }));
     const swapTitle = t("swapTitle", { name: sceneName(companion(item)) });
@@ -521,20 +529,28 @@
       t.img.dataset.found = String(hasFound(t.pose.id));
       if (hasFound(t.pose.id)) foundMark(t);
     }
-    labelButton(byId("clueButton"), t(count === targets.length ? "read" : shownHint === active ? "range" : "hint"));
+    const clueButton = byId("clueButton");
+    const complete = count === targets.length;
+    const showArea = !complete && shownHint === active;
+    labelButton(clueButton, t(complete ? "read" : showArea ? "range" : "hint"));
+    clueButton.querySelector("use").setAttribute("href", complete ? "#i-mail" : showArea ? "#i-fit" : "#i-bulb");
+    if (showArea) clueButton.setAttribute("aria-describedby", "clueText");
+    else clueButton.removeAttribute("aria-describedby");
   }
   function clearHint() {
     clearTimeout(hintTimer);
     shownHint = null;
     byId("clueNote").hidden = true;
-    byId("clueText").textContent = "";
+    byId("cluePose").textContent = "";
+    byId("clueDetail").textContent = "";
     markers.querySelector(".hint-marker")?.remove();
   }
   function updateClueNote() {
     const target = targets.find(item => item.pose.id === shownHint);
     if (!target) return;
     byId("clueNote").hidden = false;
-    byId("clueText").textContent = poseLabels(stage)[target.index] + " · " + spotHint(stage, target.spot);
+    byId("cluePose").textContent = poseLabels(stage)[target.index];
+    byId("clueDetail").textContent = spotHint(stage, target.spot);
   }
   byId("closeClue").addEventListener("click", () => {
     clearHint();
@@ -610,6 +626,7 @@
     closePlayOptions(true);
   });
   byId("fullscreenButton").addEventListener("click", () => closePlayOptions(true));
+  optionsPanel.querySelector(".feedback-open")?.addEventListener("click", () => closePlayOptions(true), { capture: true });
 
   let redrawDialog;
   function openDialog(title, content) {
@@ -630,7 +647,8 @@
       const state = found ? "foundState" : "selectHint";
       const label = escapeHTML(labels[i] + " · " + t(state));
       const check = found ? `<i class="pose-state" aria-hidden="true">${icon("check")}</i>` : "";
-      return `<li><button type="button" data-guide-pose="${pose.id}" aria-label="${label}">${illustration}${check}</button></li>`;
+      const chosen = !found && pose.id === hintTarget()?.pose.id;
+      return `<li><button type="button" data-guide-pose="${pose.id}" data-found="${found}" aria-pressed="${chosen}" aria-label="${label}">${illustration}${check}</button></li>`;
     }).join("")}</ul>`;
   }
   function guide() {
@@ -642,10 +660,14 @@
   byId("galleryGuide").addEventListener("click", guide);
   function help() {
     redrawDialog = help;
-    const instructions = ["help1", "help2", "help3"].map(key => `<p>${escapeHTML(t(key))}</p>`).join("");
-    openDialog(t("help"), `${poseGuide(stage || featuredScene)}${instructions}<div class="modal-actions">${action("close", t("ok"), true)}</div>`);
+    const instructions = ["help1", "help2", "help3"].map(key => `<li>${escapeHTML(t(key))}</li>`).join("");
+    openDialog(t("help"), `${poseGuide(stage || featuredScene)}<ol class="play-instructions">${instructions}</ol><div class="modal-actions">${action("close", t(stage ? "backScene" : "ok"), true)}</div>`);
   }
   byId("helpButton").addEventListener("click", help);
+  byId("playHelp").addEventListener("click", () => {
+    closePlayOptions(true);
+    help();
+  });
   function album() {
     redrawDialog = album;
     const openPlace = (stage || stageById(lastStage)).placeId;
@@ -663,11 +685,11 @@
     redrawDialog = () => postcard(item, celebrate);
     const seal = '<svg class="postcard-seal" viewBox="0 0 40 40" aria-hidden="true"><rect x="2" y="2" width="36" height="36" rx="2" fill="currentColor"/><g fill="#fff4de"><ellipse cx="12" cy="17" rx="3" ry="4" transform="rotate(-22 12 17)"/><ellipse cx="19" cy="13" rx="3" ry="4"/><ellipse cx="26.5" cy="15" rx="3" ry="4" transform="rotate(20 26.5 15)"/><path d="M10 27c0-3 3-4 5-7 3-4 6-3 8 0 2 3 6 5 6 8 0 4-3 4-6 3-3-1-5-1-8 0-3 1-5 0-5-4Z"/></g></svg>';
     const actions = celebrate
-      ? action("home", t("places")) + (next ? action("next", t("next", { name: next.placeId === item.placeId ? sceneName(next) : placeName(next) }), true) : action("album", t("completeAlbum"), true))
+      ? action("home", t("places")) + (next ? action("album", t("journal")) + action("next", t("next", { name: next.placeId === item.placeId ? sceneName(next) : placeName(next) }), true) : action("album", t("completeAlbum"), true))
       : action("album", t("album")) + action("again", t("again"), true);
     const encore = stamps.size === stages.length && window.AudioContext ? action("encore", t("encore")) : "";
-    const info = [placeName(item), sceneName(item), t("stamps", { n: stamps.size, max: stages.length })].map(escapeHTML).join(" · ");
-    openDialog(celebrate ? t("celebrate") : t("from", { place: placeName(item) }), `<div class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${item.image}" alt="">${seal}</div><div class="postcard-text"><small>${info}</small><p>${escapeHTML(sceneLetter(item))}</p></div></div>${encore}<div class="modal-actions">${actions}</div>`);
+    const collection = t("stamps", { n: stamps.size, max: stages.length });
+    openDialog(celebrate ? t("celebrate") : t("from", { place: placeName(item) }), `<figure class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${item.image}" alt="">${seal}</div><figcaption class="postcard-text"><div class="postcard-meta"><strong>${escapeHTML(placeName(item))}</strong><small>${escapeHTML(collection)}</small></div><span class="postcard-scene">${escapeHTML(sceneName(item))}</span><p>${escapeHTML(sceneLetter(item))}</p></figcaption></figure>${encore}<div class="modal-actions postcard-actions">${actions}</div>`);
   }
   dialog.addEventListener("click", event => {
     const button = event.target.closest("button");
