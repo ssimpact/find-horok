@@ -88,14 +88,14 @@
   const escapeHTML = value => String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
   const staticTexts = {
-    ".skip": "skip", ".brand b": "brand", ".nav-item.active span": "explore", "#albumButton span:first-of-type": "journal",
-    "#helpButton span": "help", "#atlasTitle": "title", ".hero-eyebrow": "eyebrow", "#quickLabel": "quick",
+    ".skip": "skip", ".brand b": "title", ".nav-item.active span": "explore", "#albumButton span:first-of-type": "journal",
+    "#helpButton span": "help", "#poseCue": "intro1", "#swapFeature span": "swap", "#quickLabel": "quick",
     "#noResultsText": "noMatches", "#resetSearch": "resetSearch", "#locationsTitle": "places",
     "#playBack span": "places", "#sceneSwap span": "swap", ".density-control span": "density",
     "#densitySelect option[value=normal]": "normal", "#densitySelect option[value=busy]": "busy", ".guide-copy small": "foundPoses",
   };
   const staticLabels = {
-    "#sceneSearch": "searchScenes", "#clearSearch": "clearSearch", ".brand": "home", ".masthead nav": "nav", "#albumButton": "journal", "#galleryGuide": "guide",
+    "#sceneSearch": "searchScenes", "#clearSearch": "clearSearch", ".brand": "title", ".masthead nav": "nav", "#albumButton": "journal", "#galleryGuide": "guide",
     "#helpButton": "help", "#filters": "filter", "#play": "title",
     "#playBack": "places", "#densitySelect": "density", "#arena": "arena", "#guideButton": "guide",
     "#poseChecklist": "checklist", ".zoom-tools": "zoom", "[data-zoom=out]": "zoomOut",
@@ -110,7 +110,6 @@
     window.HorokFeedback?.setLanguage(locale);
     for (const [selector, key] of Object.entries(staticTexts)) document.querySelector(selector).textContent = t(key);
     for (const [selector, key] of Object.entries(staticLabels)) document.querySelector(selector).setAttribute("aria-label", t(key));
-    document.querySelector(".hero-copy p").replaceChildren(t("intro1") + " ", document.createElement("br"), t("intro2"));
     document.querySelector('meta[name="description"]').content = t("intro1") + " " + t("intro2");
     document.querySelector("[data-zoom=fit]").title = t("fit");
     for (const select of document.querySelectorAll("#galleryLanguage, #playLanguage")) {
@@ -244,8 +243,9 @@
       .sort((a,b) => (viewedAt[b.id] || 0) - (viewedAt[a.id] || 0))[0];
   }
   function refreshFeatured() {
-    const eligible = city === "전체" ? stages : stages.filter(s => s.city === city);
-    featuredScene = leastRecent(eligible, true);
+    const region = city === "전체" ? "서울" : city;
+    const choices = stages.filter(s => s.city === region && s !== featuredScene);
+    featuredScene = leastRecent(choices, true);
   }
   function refreshSuggestions() {
     refreshFeatured();
@@ -253,7 +253,7 @@
   }
 
   function compareDestinations([a], [b]) {
-    if (city === "전체") {
+    if (city === "전체" || city === "서울") {
       const rankA = seoulOrder.get(a.placeId) ?? seoulOrder.size;
       const rankB = seoulOrder.get(b.placeId) ?? seoulOrder.size;
       if (rankA !== rankB) return rankA - rankB;
@@ -272,32 +272,48 @@
     byId("noResults").hidden = visible.length > 0;
     byId("stageCards").hidden = !visible.length;
     byId("stageCards").innerHTML = visible.map(group => {
-      const suggested = galleryScenes.get(group[0].placeId);
-      const s = unfinishedScene(group) || (group.includes(suggested) ? suggested : group[0]);
-      const count = foundCount(s.id);
-      const boards = places.get(s.placeId);
-      const earned = boards.filter(board => stamps.has(board.id)).length;
-      const status = count && !solved(s.id) ? t("progress", { n: count })
-        : earned ? t("stamps", { n: earned, max: boards.length }) : "";
-      const city = escapeHTML(cityName(s.city)), place = escapeHTML(placeName(s)), name = escapeHTML(sceneName(s));
-      const level = escapeHTML(t("difficulty", { level: t(densityFor(s)) }));
-      const state = status ? `<span class="stamp-mark">${icon(count && !solved(s.id) ? "circle" : "check")}${escapeHTML(status)}</span>` : "";
-      const links = group.filter(scene => scene.id !== s.id).map(scene => `<a class="scene-choice" href="#play/${scene.id}" data-stage="${scene.id}" aria-label="${place} · ${escapeHTML(sceneName(scene))}">${icon("map")}<span>${escapeHTML(sceneName(scene))}</span>${icon("arrow-right")}</a>`).join("");
-      return `<article class="place-card">
-        <a class="stage-card" href="#play/${s.id}" data-stage="${s.id}" data-place="${s.placeId}" aria-label="${place}, ${city} · ${name} · ${level}${status ? " · " + escapeHTML(status) : ""}">
-          <div class="card-labels"><h3>${place}</h3><small class="card-meta">${city} · ${level}</small></div>
-          <span class="card-art"><img src="assets/card-${s.id}.webp" alt="" loading="lazy" draggable="false">${state}</span>
-          <span class="primary-scene"><span>${name}</span>${icon("arrow-right")}</span>
-        </a>${links}
+      const first = group[0], suggested = galleryScenes.get(first.placeId);
+      const primary = unfinishedScene(group) || (group.includes(suggested) ? suggested : first);
+      const place = escapeHTML(placeName(first)), region = escapeHTML(cityName(first.city));
+      const density = densityFor(first);
+      const sameLevel = group.every(scene => densityFor(scene) === density);
+      const sharedLevel = sameLevel ? escapeHTML(t("difficulty", { level: t(density) })) : "";
+      const meta = [city === "전체" ? region : "", sharedLevel].filter(Boolean).join(" · ");
+      const scenes = group.map(scene => {
+        const name = escapeHTML(sceneName(scene));
+        const level = escapeHTML(t("difficulty", { level: t(densityFor(scene)) }));
+        const count = foundCount(scene.id);
+        const inProgress = count > 0 && !solved(scene.id);
+        const status = inProgress ? t("progress", { n: count }) : stamps.has(scene.id) ? t("foundState") : "";
+        const mark = status ? `<span class="stamp-mark">${icon(inProgress ? "circle" : "check")}${escapeHTML(status)}</span>` : "";
+        const primaryScene = scene === primary;
+        return `<a class="plate-scene ${primaryScene ? "stage-card" : "scene-choice"}" href="#play/${scene.id}" data-stage="${scene.id}" ${primaryScene ? `data-place="${scene.placeId}"` : ""}
+          aria-label="${place}, ${region} · ${name} · ${level}${status ? " · " + escapeHTML(status) : ""}">
+          <span class="card-art" style="--preview-tint:${scene.previewTint}"><img src="assets/card-${scene.id}.webp" alt="" width="640" height="427" loading="lazy" draggable="false">${mark}</span>
+          <span class="scene-caption">${name}</span>${sameLevel ? "" : `<small class="scene-level">${level}</small>`}
+        </a>`;
+      }).join("");
+      return `<article class="place-card" aria-labelledby="place-${first.placeId}">
+        <header class="card-labels"><h3 id="place-${first.placeId}">${place}</h3>${meta ? `<small class="card-meta">${meta}</small>` : ""}</header>
+        <div class="scene-pair">${scenes}</div>
       </article>`;
     }).join("");
+    byId("stageCards").querySelectorAll(".card-art img").forEach(updatePreview);
   }
+
+  function updatePreview(image) {
+    if (image instanceof HTMLImageElement) image.classList.toggle("is-ready", image.complete && image.naturalWidth > 0);
+  }
+  byId("stageCards").addEventListener("load", event => updatePreview(event.target), true);
+  byId("stageCards").addEventListener("error", event => updatePreview(event.target), true);
+
   function drawGallery() {
     byId("filters").innerHTML = ["전체", "서울", ...cities.filter(c => c !== "서울")].map(c => `<button class="filter-chip" type="button" data-city="${c}" aria-pressed="${city === c}">${escapeHTML(c === "전체" ? t("all") : cityName(c))}</button>`).join("");
     byId("albumCount").textContent = `${stamps.size}/${stages.length}`;
     byId("albumButton").setAttribute("aria-label", `${t("journal")} · ${t("stamps", { n: stamps.size, max: stages.length })}`);
     byId("albumButton").title = t("journal");
     byId("heroLandscape").src = featuredScene.image;
+    byId("quickStart").href = "#play/" + featuredScene.id;
     const featuredPoses = posesFor(featuredScene), labels = poseLabels(featuredScene);
     byId("poseCaption").textContent = poseTitle(featuredScene);
     byId("galleryGuide").setAttribute("aria-label", poseTitle(featuredScene));
@@ -305,12 +321,11 @@
       image.src = featuredPoses[index].image;
       image.alt = labels[index];
     });
-    byId("featurePlace").textContent = placeName(featuredScene);
-    byId("featureScene").textContent = `${cityName(featuredScene.city)} · ${sceneName(featuredScene)}`;
+    byId("featurePlace").textContent = `${cityName(featuredScene.city)} · ${placeName(featuredScene)}`;
+    byId("atlasTitle").textContent = sceneName(featuredScene);
     const resume = unfinishedScene();
     byId("resumeGame").hidden = !resume;
     if (resume) {
-      byId("resumeThumb").src = resume.image;
       byId("resumeLabel").textContent = t("resume", { place: placeName(resume), n: foundCount(resume.id) });
       byId("resumeScene").textContent = sceneName(resume);
     }
@@ -329,7 +344,7 @@
   });
   function regionChanged(button) {
     city = button.dataset.city;
-    if (city !== "전체" && featuredScene.city !== city) refreshFeatured();
+    if (featuredScene.city !== (city === "전체" ? "서울" : city)) refreshFeatured();
     if (location.hash === "#seoul" && city !== "서울") history.replaceState(null, "", "#locations");
     drawGallery();
     byId("filters").querySelector(`[data-city="${city}"]`).focus({ preventScroll: true });
@@ -349,7 +364,15 @@
     const remaining = stages.filter(s => !stamps.has(s.id));
     return remaining.length ? leastRecent(remaining) : null;
   }
-  byId("quickStart").addEventListener("click", e => visit(featuredScene.id, e.currentTarget));
+  byId("quickStart").addEventListener("click", e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    visit(featuredScene.id, e.currentTarget);
+  });
+  byId("swapFeature").addEventListener("click", () => {
+    refreshFeatured();
+    drawGallery();
+  });
   byId("resumeGame").addEventListener("click", e => {
     const resume = unfinishedScene();
     if (resume) visit(resume.id, e.currentTarget);
@@ -411,6 +434,7 @@
     }
   }
   function clearScene() {
+    byId("zoomDrawer").open = false;
     clearHint();
     clearTimeout(missTimer);
     clearTimeout(messageTimer);
@@ -442,7 +466,7 @@
     landscape.src = item.image;
     viewport.tabIndex = 0;
     const poses = posesFor(item);
-    checklist.innerHTML = poses.map(p => `<button type="button" class="pose-chip" data-pose="${p.id}"><img alt="" src="${p.image}"><span class="pose-name"></span><span class="pose-state" aria-hidden="true">${icon("check")}</span></button>`).join("");
+    checklist.innerHTML = poses.map(p => `<button type="button" class="pose-chip" data-pose="${p.id}">${poseImprint(p)}<span class="pose-name"></span></button>`).join("");
     updateSceneText(item);
     renderHabitat();
     updateCamera(true);
@@ -453,6 +477,8 @@
     viewport.focus({ preventScroll: true });
   }
   function updateSceneText(item) {
+    byId("zoomToggle").setAttribute("aria-label", t("zoom"));
+    byId("zoomToggle").title = t("zoom");
     const place = placeName(item), name = sceneName(item), city = cityName(item.city);
     document.title = `${place} · ${name} · ${t("brand")}`;
     byId("playPlace").textContent = place;
@@ -467,7 +493,6 @@
     const swapTitle = t("swapTitle", { name: sceneName(companion(item)) });
     byId("sceneSwap").title = swapTitle;
     byId("sceneSwap").setAttribute("aria-label", swapTitle);
-    byId("guideButton").setAttribute("aria-label", poseTitle(item));
     const labels = poseLabels(item);
     [...checklist.children].forEach((chip, i) => { chip.querySelector(".pose-name").textContent = labels[i]; });
   }
@@ -512,9 +537,17 @@
   }
   function refreshProgress() {
     const count = foundCount(stage.id);
+    const complete = solved(stage.id);
     if (selected && hasFound(selected)) selected = null;
     const active = hintTarget()?.pose.id;
     byId("poseCount").textContent = `${count} / ${targets.length}`;
+    const guideButton = byId("guideButton");
+    const guideLabel = complete ? `${t("read")} · ${sceneName(stage)}` : poseTitle(stage);
+    guideButton.dataset.complete = String(complete);
+    guideButton.setAttribute("aria-label", guideLabel);
+    guideButton.title = guideLabel;
+    guideButton.querySelector("small").textContent = t(complete ? "read" : "foundPoses");
+    guideButton.querySelector("use").setAttribute("href", complete ? "#i-mail" : "#i-book");
     const labels = poseLabels(stage);
     for (const [i, button] of [...checklist.children].entries()) {
       const id = button.dataset.pose;
@@ -530,7 +563,6 @@
       if (hasFound(t.pose.id)) foundMark(t);
     }
     const clueButton = byId("clueButton");
-    const complete = count === targets.length;
     const showArea = !complete && shownHint === active;
     labelButton(clueButton, t(complete ? "read" : showArea ? "range" : "hint"));
     clueButton.querySelector("use").setAttribute("href", complete ? "#i-mail" : showArea ? "#i-fit" : "#i-bulb");
@@ -638,17 +670,19 @@
   }
   byId("modalClose").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => { stopScore(); if (!dialog.open) redrawDialog = null; });
+  function poseImprint(pose, found = false) {
+    return `<span class="pose-imprint" aria-hidden="true"><img src="${pose.image}" alt=""><span class="pose-state"${found ? "" : " hidden"}>${icon("check")}</span></span>`;
+  }
   function poseGuide(scene, interactive = false) {
     const labels = poseLabels(scene);
     return `<ul class="pose-guide-list">${posesFor(scene).map((pose, i) => {
-      const illustration = `<img src="${pose.image}" alt=""><span>${escapeHTML(labels[i])}</span>`;
+      const found = interactive && hasFound(pose.id);
+      const illustration = `${poseImprint(pose, found)}<span>${escapeHTML(labels[i])}</span>`;
       if (!interactive) return `<li>${illustration}</li>`;
-      const found = hasFound(pose.id);
       const state = found ? "foundState" : "selectHint";
       const label = escapeHTML(labels[i] + " · " + t(state));
-      const check = found ? `<i class="pose-state" aria-hidden="true">${icon("check")}</i>` : "";
       const chosen = !found && pose.id === hintTarget()?.pose.id;
-      return `<li><button type="button" data-guide-pose="${pose.id}" data-found="${found}" aria-pressed="${chosen}" aria-label="${label}">${illustration}${check}</button></li>`;
+      return `<li><button type="button" data-guide-pose="${pose.id}" data-found="${found}" aria-pressed="${chosen}" aria-label="${label}">${illustration}</button></li>`;
     }).join("")}</ul>`;
   }
   function guide() {
@@ -656,7 +690,10 @@
     const scene = stage || featuredScene;
     openDialog(poseTitle(scene), `${poseGuide(scene, Boolean(stage))}<p>${escapeHTML(t("guideText"))}</p><div class="modal-actions">${action("close", t(stage ? "backScene" : "ok"), true)}</div>`);
   }
-  byId("guideButton").addEventListener("click", guide);
+  byId("guideButton").addEventListener("click", () => {
+    if (solved(stage.id)) postcard(stage, false);
+    else guide();
+  });
   byId("galleryGuide").addEventListener("click", guide);
   function help() {
     redrawDialog = help;
@@ -696,7 +733,9 @@
     }
     const encore = stamps.size === stages.length && window.AudioContext ? action("encore", t("encore")) : "";
     const collection = t("stamps", { n: stamps.size, max: stages.length });
-    openDialog(celebrate ? t("celebrate") : t("from", { place: placeName(item) }), `<figure class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${item.image}" alt="">${seal}</div><figcaption class="postcard-text"><div class="postcard-meta"><strong>${escapeHTML(placeName(item))}</strong><small>${escapeHTML(collection)}</small></div><span class="postcard-scene">${escapeHTML(sceneName(item))}</span><p>${escapeHTML(sceneLetter(item))}</p></figcaption></figure>${encore}<div class="modal-actions postcard-actions">${actions}</div>`);
+    const labels = poseLabels(item);
+    const impressions = posesFor(item).map((pose, i) => `<li><img src="${pose.image}" alt="${escapeHTML(labels[i])}"></li>`).join("");
+    openDialog(celebrate ? t("celebrate") : t("from", { place: placeName(item) }), `<figure class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${item.image}" alt="">${seal}</div><figcaption class="postcard-text"><div class="postcard-meta"><strong>${escapeHTML(placeName(item))}</strong><small>${escapeHTML(collection)}</small></div><span class="postcard-scene">${escapeHTML(sceneName(item))}</span><p>${escapeHTML(sceneLetter(item))}</p><ul class="postcard-imprints" aria-label="${escapeHTML(poseTitle(item))}">${impressions}</ul></figcaption></figure>${encore}<div class="modal-actions postcard-actions">${actions}</div>`);
   }
   dialog.addEventListener("click", event => {
     const button = event.target.closest("button");
@@ -764,6 +803,20 @@
     offset = { x: anchor.x-fixed.x*scale, y: anchor.y-fixed.y*scale };
     paint();
   }
+  const zoomDrawer = byId("zoomDrawer");
+  for (const event of ["pointerdown", "focusin"]) {
+    document.addEventListener(event, e => {
+      if (zoomDrawer.open && !zoomDrawer.contains(e.target)) zoomDrawer.open = false;
+    });
+  }
+  zoomDrawer.addEventListener("keydown", e => {
+    if (e.key === "Escape" && zoomDrawer.open) {
+      e.preventDefault();
+      e.stopPropagation();
+      zoomDrawer.open = false;
+      byId("zoomToggle").focus();
+    }
+  });
   play.querySelectorAll("[data-zoom]").forEach(button => button.addEventListener("click", () => {
     if (button.dataset.zoom === "fit") changeZoom(fit);
     else changeZoom(scale * (button.dataset.zoom === "in" ? 1.4 : 1/1.4));
