@@ -25,15 +25,21 @@
   const action = (id, label, primary = false) => `<button type="button" data-action="${id}" class="modal-action${primary ? " primary" : ""}">${escapeHTML(label)}</button>`;
   const stageById = id => stages.find(item => item.id === id);
   const cities = [...new Set(stages.map(item => item.city))].sort((a,b) => a.localeCompare(b, "ko"));
-  const seoulOrder = new Map(
-    ["palace", "gwangjang", "seongsu", "jamsil", "gangnam", "mangwon", "hapjeong", "sm", "yg", "hybe"]
-      .map((id, index) => [id, index])
-  );
+  const journeys = [
+    { id: "firstSeoul", places: ["palace", "gwangjang", "seongsu", "jamsil"], pose: 0 },
+    { id: "neighbourhoods", places: ["gangnam", "mangwon", "hapjeong"], pose: 2 },
+    { id: "music", places: ["sm", "yg", "hybe"], pose: 3 },
+    { id: "heritage", places: ["suwon", "cheomseongdae", "jeonju", "hahoe"], pose: 3 },
+    { id: "coast", places: ["gamcheon", "jagalchi", "seongsan"], pose: 1 },
+    { id: "nature", places: ["gyeongpo", "juknokwon", "suncheon"], pose: 4 },
+  ];
   const places = new Map();
   for (const scene of stages) {
     if (!places.has(scene.placeId)) places.set(scene.placeId, []);
     places.get(scene.placeId).push(scene);
   }
+  const orderedScenes = journeys.flatMap(journey => journey.places.flatMap(id => places.get(id)));
+  const journeyFor = scene => journeys.find(group => group.places.includes(scene.placeId));
   const companion = scene => {
     const pair = places.get(scene.placeId);
     return pair[(pair.indexOf(scene) + 1) % pair.length];
@@ -48,7 +54,9 @@
   const normalizeText = value => value.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC")
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const sceneKeywords = new Map(stages.map(scene => {
-    const names = [scene.city, scene.place, scene.name];
+    const chapter = journeyFor(scene);
+    const names = [scene.city, scene.place, scene.name, ...Object.values(window.HOROK_FIELD_NOTES[scene.id].text).map(pair => pair[0])];
+    for (const copy of Object.values(translations.ui)) names.push(copy[chapter.id]);
     for (const translation of Object.values(translations.content)) {
       names.push(translation.cities[scene.city], translation.places[scene.placeId], translation.scenes[scene.id][0]);
     }
@@ -99,7 +107,7 @@
   const staticLabels = {
     "#sceneSearch": "searchScenes", "#clearSearch": "clearSearch", ".brand": "title", ".masthead nav": "nav", "#albumButton": "journal", "#galleryGuide": "guide",
     "#helpButton": "help", ".feature-pager": "browsePlates", "#prevFeature": "previousPlate", "#swapFeature": "nextPlate",
-    "#filters": "filter", "#play": "title",
+    "#regionSelect": "filter", "#themeSelect": "themeFilter", "#play": "title",
     "#playBack": "places", "#densitySelect": "density", "#arena": "arena", "#guideButton": "guide",
     "#poseChecklist": "checklist", ".zoom-tools": "zoom", "[data-zoom=out]": "zoomOut",
     "[data-zoom=in]": "zoomIn", "[data-zoom=fit]": "fit", "#zoomValue": "zoomValue", "#modalClose": "close",
@@ -147,10 +155,8 @@
           drawGallery();
         }
         if (dialog.open && redrawDialog) {
-          const expanded = [...dialog.querySelectorAll("details[open]")].map(el => el.dataset.place);
           const scroll = dialog.scrollTop;
           redrawDialog();
-          for (const details of dialog.querySelectorAll("details")) details.open = expanded.includes(details.dataset.place);
           dialog.scrollTop = scroll;
         }
       });
@@ -232,6 +238,7 @@
   }
 
   let city = "전체";
+  let theme = "";
   let featuredScene = null;
   let displayedFeature = null;
   let pendingFeature = null;
@@ -241,7 +248,6 @@
     return printPlaces.has(scene.placeId) ? path + "?edition=2" : path;
   }
   let galleryOrigin = null;
-  const galleryScenes = new Map();
   let stage = null, selected = null, shownHint = null, focusMode = false;
   let targets = [];
   let hintTimer, missTimer, messageTimer, activeMessage;
@@ -252,89 +258,100 @@
   let audioContext;
   const sounding = new Set();
 
-  function leastRecent(choices, shuffle = false) {
+  function leastRecent(choices) {
     const oldest = Math.min(...choices.map(s => viewedAt[s.id] || 0));
-    const candidates = choices.filter(s => (viewedAt[s.id] || 0) === oldest);
-    return shuffle ? candidates[Math.floor(Math.random() * candidates.length)] : candidates[0];
+    return choices.find(s => (viewedAt[s.id] || 0) === oldest);
   }
   function unfinishedScene(choices = stages) {
-    return choices.filter(s => viewedAt[s.id] && !solved(s.id))
+    return choices.filter(s => foundCount(s.id) && !solved(s.id))
       .sort((a,b) => (viewedAt[b.id] || 0) - (viewedAt[a.id] || 0))[0];
   }
-  function regionScenes(region) {
-    return [...places.values()].filter(group => group[0].city === region).flat();
+  function coverScenes() {
+    const chapter = journeys.find(item => item.id === theme);
+    const region = city === "전체" && !chapter ? "서울" : city;
+    return orderedScenes.filter(scene => (region === "전체" || scene.city === region)
+      && (!chapter || chapter.places.includes(scene.placeId)));
   }
   function refreshFeatured() {
-    if (!featuredScene && city === "전체" && !Object.keys(viewedAt).length) {
-      featuredScene = stageById("palace");
-      return;
-    }
-    const region = city === "전체" ? "서울" : city;
-    const choices = regionScenes(region).filter(s => s !== featuredScene);
+    const choices = coverScenes();
+    if (!choices.length) return;
     const newPrints = choices.filter(s => printPlaces.has(s.placeId) && !viewedAt[s.id]);
-    featuredScene = leastRecent(newPrints.length ? newPrints : choices, true);
+    featuredScene = unfinishedScene(choices) || leastRecent(newPrints.length ? newPrints : choices);
   }
-  function refreshSuggestions() {
-    refreshFeatured();
-    for (const [id, group] of places) galleryScenes.set(id, leastRecent(group, true));
-  }
-
-  function compareDestinations([a], [b]) {
-    if (city === "전체" || city === "서울") {
-      const rankA = seoulOrder.get(a.placeId) ?? seoulOrder.size;
-      const rankB = seoulOrder.get(b.placeId) ?? seoulOrder.size;
-      if (rankA !== rankB) return rankA - rankB;
-    }
-    return a.city.localeCompare(b.city, "ko") || a.place.localeCompare(b.place, "ko");
+  function catalogHash() {
+    const options = new URLSearchParams();
+    if (theme) options.set("theme", theme);
+    if (city !== "전체") options.set("city", city);
+    return options.size ? "#locations?" + options : "#locations";
   }
   function drawResults() {
     const query = normalizeText(searchField.value);
     const words = query ? query.split(" ") : [];
-    const visible = [...places.values()].filter(group => city === "전체" || group[0].city === city)
-      .map(group => group.filter(scene => {
-        const subject = normalizeText(fieldDetail(scene)[0]).replaceAll(" ", "");
-        return words.every(word => sceneKeywords.get(scene.id).includes(word) || subject.includes(word));
-      }))
-      .filter(group => group.length)
-      .sort(compareDestinations);
-    byId("visibleCount").textContent = t("counts", { p: visible.length, s: visible.reduce((n, group) => n + group.length, 0) });
+    let placeCount = 0, sceneCount = 0;
+    const chapters = [];
+    for (const journey of journeys) {
+      if (theme && journey.id !== theme) continue;
+      const chapterName = t(journey.id);
+      const groups = journey.places.map(id => places.get(id).filter(scene =>
+        (city === "전체" || scene.city === city) &&
+        words.every(word => sceneKeywords.get(scene.id).includes(word))))
+        .filter(group => group.length);
+      if (!groups.length) continue;
+      placeCount += groups.length;
+      const shown = groups.flat();
+      sceneCount += shown.length;
+      const collected = shown.filter(scene => stamps.has(scene.id)).length;
+      const progress = collected ? `<small>${escapeHTML(t("stamps", { n: collected, max: shown.length }))}</small>` : "";
+      const illustration = posesFor(places.get(journey.places[0])[0])[journey.pose];
+      const lead = !words.length && groups.length === journey.places.length
+        ? `<p>${escapeHTML(t(journey.id + "Lead"))}</p>` : "";
+      chapters.push(`<section class="travel-chapter" id="trip-${journey.id}" aria-labelledby="heading-${journey.id}">
+        <header class="chapter-heading">
+          <img src="${illustration.image}" alt="" loading="lazy" width="56" height="56">
+          <div><h3 id="heading-${journey.id}">${escapeHTML(chapterName)}${progress}</h3>${lead}</div>
+        </header>
+        <div class="stage-grid" data-places="${groups.length}">${groups.map(placeSpread).join("")}</div>
+      </section>`);
+    }
+    byId("visibleCount").textContent = t("counts", { p: placeCount, s: sceneCount });
     byId("clearSearch").hidden = !searchField.value;
-    byId("noResults").hidden = visible.length > 0;
-    byId("stageCards").hidden = !visible.length;
-    byId("stageCards").innerHTML = visible.map(group => {
-      const first = group[0], suggested = galleryScenes.get(first.placeId);
-      const primary = unfinishedScene(group) || (group.includes(suggested) ? suggested : first);
-      const place = escapeHTML(placeName(first)), region = escapeHTML(cityName(first.city));
-      const density = densityFor(first);
-      const sameLevel = group.every(scene => densityFor(scene) === density);
-      const sharedLevel = sameLevel ? escapeHTML(t("difficulty", { level: t(density) })) : "";
-      const meta = [city === "전체" ? region : "", sharedLevel].filter(Boolean).join(" · ");
-      const scenes = group.map(scene => {
-        const name = escapeHTML(sceneName(scene));
-        const level = escapeHTML(t("difficulty", { level: t(densityFor(scene)) }));
-        const count = foundCount(scene.id);
-        const inProgress = count > 0 && !solved(scene.id);
-        const status = inProgress ? t("progress", { n: count }) : stamps.has(scene.id) ? t("foundState") : "";
-        const mark = status ? `<span class="stamp-mark">${icon(inProgress ? "circle" : "check")}${escapeHTML(status)}</span>` : "";
-        const recorded = hasFieldNote(scene);
-        const subject = escapeHTML(fieldDetail(scene)[0]);
-        const subjectHint = `${escapeHTML(fieldT(recorded ? "notes" : "lookFor"))} · ${subject}`;
-        const primaryScene = scene === primary;
-        const frame = scene.previewFrame;
-        return `<a class="plate-scene ${primaryScene ? "stage-card" : "scene-choice"}" href="#play/${scene.id}" data-stage="${scene.id}" ${primaryScene ? `data-place="${scene.placeId}"` : ""}
-          aria-label="${place}, ${region} · ${name} · ${level}${status ? " · " + escapeHTML(status) : ""} · ${subjectHint}">
-          <span class="card-art" style="--preview-tint:${scene.previewTint};--frame-origin:${frame.x}% ${frame.y}%;--frame-scale:${frame.scale}"><img src="${artworkUrl(scene, true)}" alt="" width="640" height="427" loading="lazy" draggable="false">${mark}</span>
-          <span class="scene-caption">${name}</span>
-          <span class="scene-subject" title="${subjectHint}">${icon(recorded ? "book" : "search")}<span>${subject}</span></span>
-          ${sameLevel ? "" : `<small class="scene-level">${level}</small>`}
-        </a>`;
-      }).join("");
-      return `<article class="place-card" aria-labelledby="place-${first.placeId}">
-        <header class="card-labels"><h3 id="place-${first.placeId}">${place}</h3>${meta ? `<small class="card-meta">${meta}</small>` : ""}</header>
-        <div class="scene-pair">${scenes}</div>
-      </article>`;
-    }).join("");
+    byId("noResults").hidden = placeCount > 0;
+    byId("stageCards").hidden = !placeCount;
+    byId("stageCards").innerHTML = chapters.join("");
     byId("stageCards").querySelectorAll(".card-art img").forEach(updatePreview);
+  }
+  function placeSpread(group) {
+    const first = group[0];
+    const primary = unfinishedScene(group) || leastRecent(group);
+    const place = escapeHTML(placeName(first)), region = escapeHTML(cityName(first.city));
+    const density = densityFor(first);
+    const sameLevel = group.every(scene => densityFor(scene) === density);
+    const sharedLevel = sameLevel ? escapeHTML(t("difficulty", { level: t(density) })) : "";
+    const meta = [city === "전체" ? region : "", sharedLevel].filter(Boolean).join(" · ");
+    const scenes = group.map(scene => {
+      const name = escapeHTML(sceneName(scene));
+      const level = escapeHTML(t("difficulty", { level: t(densityFor(scene)) }));
+      const count = foundCount(scene.id);
+      const inProgress = count > 0 && !solved(scene.id);
+      const status = inProgress ? t("progress", { n: count }) : stamps.has(scene.id) ? t("foundState") : "";
+      const mark = status ? `<span class="stamp-mark">${icon(inProgress ? "circle" : "check")}${escapeHTML(status)}</span>` : "";
+      const recorded = hasFieldNote(scene);
+      const subject = escapeHTML(fieldDetail(scene)[0]);
+      const subjectHint = `${escapeHTML(fieldT(recorded ? "notes" : "lookFor"))} · ${subject}`;
+      const primaryScene = scene === primary;
+      const frame = scene.previewFrame;
+      return `<a class="plate-scene ${primaryScene ? "stage-card" : "scene-choice"}" href="#play/${scene.id}" data-stage="${scene.id}" ${primaryScene ? `data-place="${scene.placeId}"` : ""}
+        aria-label="${place}, ${region} · ${name} · ${level}${status ? " · " + escapeHTML(status) : ""} · ${subjectHint}">
+        <span class="card-art" style="--preview-tint:${scene.previewTint};--frame-origin:${frame.x}% ${frame.y}%;--frame-scale:${frame.scale}"><img src="${artworkUrl(scene, true)}" alt="" width="640" height="427" loading="lazy" draggable="false">${mark}</span>
+        <span class="scene-caption">${name}</span>
+        <span class="scene-subject" title="${subjectHint}">${icon(recorded ? "book" : "search")}<span>${subject}</span></span>
+        ${sameLevel ? "" : `<small class="scene-level">${level}</small>`}
+      </a>`;
+    }).join("");
+    return `<article class="place-card" aria-labelledby="place-${first.placeId}">
+      <header class="card-labels"><h4 id="place-${first.placeId}">${place}</h4>${meta ? `<small class="card-meta">${meta}</small>` : ""}</header>
+      <div class="scene-pair">${scenes}</div>
+    </article>`;
   }
 
   function updatePreview(image) {
@@ -344,7 +361,18 @@
   byId("stageCards").addEventListener("error", event => updatePreview(event.target), true);
 
   function drawGallery() {
-    byId("filters").innerHTML = ["전체", "서울", ...cities.filter(c => c !== "서울")].map(c => `<button class="filter-chip" type="button" data-city="${c}" aria-pressed="${city === c}">${escapeHTML(c === "전체" ? t("all") : cityName(c))}</button>`).join("");
+    const region = byId("regionSelect"), topic = byId("themeSelect");
+    region.replaceChildren(new Option(t("allRegions"), "전체"),
+      ...["서울", ...cities.filter(c => c !== "서울")].map(c => new Option(cityName(c), c)));
+    topic.replaceChildren(new Option(t("allThemes"), ""),
+      ...journeys.map(group => new Option(t(group.id), group.id)));
+    region.value = city;
+    topic.value = theme;
+    byId("selectedRegion").textContent = region.selectedOptions[0].text;
+    byId("selectedTheme").textContent = topic.selectedOptions[0].text;
+    region.closest("label").classList.toggle("is-active", city !== "전체");
+    topic.closest("label").classList.toggle("is-active", Boolean(theme));
+    for (const link of gallery.querySelectorAll(".skip, .nav-item.active")) link.href = catalogHash();
     const stampCount = t("stamps", { n: stamps.size, max: stages.length });
     const albumButton = byId("albumButton");
     byId("albumCount").hidden = !stamps.size;
@@ -353,26 +381,36 @@
     albumButton.setAttribute("aria-label", journalLabel);
     albumButton.title = journalLabel;
     displayCover();
-    const resume = unfinishedScene();
-    byId("resumeGame").hidden = !resume;
-    if (resume) {
-      byId("resumeLabel").textContent = t("resume", { place: placeName(resume), n: foundCount(resume.id) });
-      byId("resumeScene").textContent = sceneName(resume);
-    }
     drawResults();
   }
 
   function captionCover(scene) {
     byId("quickStart").href = "#play/" + scene.id;
-    byId("heroLandscape").alt = sceneAlt(scene);
+    const art = byId("heroLandscape");
+    art.alt = sceneAlt(scene);
+    art.style.objectPosition = `${clamp(scene.previewFrame.x,26,74)}% ${scene.id === "palace" ? 0 : scene.previewFrame.y}%`;
     byId("featurePlace").textContent = `${cityName(scene.city)} · ${placeName(scene)}`;
     byId("atlasTitle").textContent = sceneName(scene);
-    const sheets = regionScenes(scene.city);
+    const sheets = coverScenes();
     const format = new Intl.NumberFormat(locale);
+    byId("featureRegion").textContent = theme && city === "전체" ? t(theme) : cityName(scene.city);
     byId("featurePosition").textContent = format.format(sheets.indexOf(scene) + 1) + " / " + format.format(sheets.length);
+    const resume = unfinishedScene();
+    byId("resumeGame").hidden = !resume || resume === scene;
+    if (resume && resume !== scene) {
+      byId("resumeLabel").textContent = t("resume", { place: placeName(resume), n: foundCount(resume.id) });
+      byId("resumeScene").textContent = sceneName(resume);
+    }
+    byId("quickLabel").textContent = foundCount(scene.id) && !solved(scene.id)
+      ? t("continuePlay") + " · " + format.format(foundCount(scene.id)) + "/" + format.format(5)
+      : t("quick");
+    byId("coverDetail").innerHTML = fieldThumbnail(scene);
+    byId("featureField").setAttribute("aria-label", t("detailLabel") + " · " + fieldDetail(scene)[0]);
+    byId("coverDetailLabel").textContent = fieldT(hasFieldNote(scene) ? "notes" : "lookFor");
+    byId("coverSubject").textContent = fieldDetail(scene)[0];
     const poses = posesFor(scene), labels = poseLabels(scene);
-    byId("poseCaption").textContent = poseTitle(scene);
-    byId("galleryGuide").setAttribute("aria-label", poseTitle(scene));
+    byId("poseCaption").textContent = t("poses");
+    byId("galleryGuide").setAttribute("aria-label", t("guide"));
     byId("galleryGuide").querySelectorAll("img").forEach((image, index) => {
       image.src = poses[index].image;
       image.alt = labels[index];
@@ -386,8 +424,8 @@
       current.src = artworkUrl(scene);
       displayedFeature = scene;
     }
-    captionCover(displayedFeature);
     if (displayedFeature === scene) {
+      captionCover(scene);
       pendingFeature = null;
       return;
     }
@@ -417,7 +455,7 @@
   }
 
   function turnCover(step) {
-    const sheets = regionScenes(featuredScene.city);
+    const sheets = coverScenes();
     featuredScene = sheets[(sheets.indexOf(featuredScene) + step + sheets.length) % sheets.length];
     displayCover();
   }
@@ -429,20 +467,32 @@
   });
   byId("resetSearch").addEventListener("click", () => {
     searchField.value = "";
-    regionChanged(byId("filters").querySelector('[data-city="전체"]'));
+    city = "전체";
+    theme = "";
+    history.replaceState(null, "", "#locations");
+    refreshFeatured();
+    drawGallery();
     searchField.focus();
   });
-  function regionChanged(button) {
-    city = button.dataset.city;
-    if (featuredScene.city !== (city === "전체" ? "서울" : city)) refreshFeatured();
-    if (location.hash === "#seoul" && city !== "서울") history.replaceState(null, "", "#locations");
+  byId("filters").addEventListener("change", e => {
+    city = byId("regionSelect").value;
+    theme = byId("themeSelect").value;
+    if (!coverScenes().length) {
+      if (e.target.id === "regionSelect") theme = "";
+      else city = "전체";
+    }
+    refreshFeatured();
+    history.replaceState(null, "", catalogHash());
     drawGallery();
-    byId("filters").querySelector(`[data-city="${city}"]`).focus({ preventScroll: true });
-  }
-  byId("filters").addEventListener("click", e => {
-    const button = e.target.closest("[data-city]");
-    if (button) regionChanged(button);
+    if (byId("locations").getBoundingClientRect().top < 0) byId("locations").scrollIntoView();
   });
+  for (const link of gallery.querySelectorAll(".skip, .nav-item.active")) {
+    link.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || location.hash !== link.hash) return;
+      event.preventDefault();
+      focusCatalog();
+    });
+  }
   byId("stageCards").addEventListener("click", e => {
     const button = e.target.closest("[data-stage]");
     if (!button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -450,9 +500,11 @@
     visit(button.dataset.stage, button);
   });
   function nextUnvisited(from) {
-    if (from && !stamps.has(companion(from).id)) return companion(from);
-    const remaining = stages.filter(s => !stamps.has(s.id));
-    return remaining.length ? leastRecent(remaining) : null;
+    if (!stamps.has(companion(from).id)) return companion(from);
+    const remaining = orderedScenes.filter(s => !stamps.has(s.id));
+    if (!remaining.length) return null;
+    const trip = journeyFor(from);
+    return remaining.find(scene => trip.places.includes(scene.placeId)) || remaining[0];
   }
   byId("quickStart").addEventListener("click", e => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -471,7 +523,7 @@
     if (!chosen) return;
     if (origin && !gallery.hidden) {
       const selector = origin.id ? "#" + origin.id : `#stageCards [data-stage="${id}"]`;
-      galleryOrigin = { selector, y: window.scrollY };
+      galleryOrigin = { selector, y: window.scrollY, hash: origin.dataset.stage ? catalogHash() : location.hash || "#map" };
     }
     if (solved(id)) {
       rounds[id] = { turn: rounds[id].turn + 1, found: [] };
@@ -484,7 +536,7 @@
   }
   function goHome() {
     if (dialog.open) dialog.close();
-    if (location.hash.startsWith("#play/")) location.hash = "map";
+    if (location.hash.startsWith("#play/")) location.hash = galleryOrigin?.hash || "#map";
     else showGallery();
   }
   function route() {
@@ -492,9 +544,23 @@
     const chosen = stageById(id);
     if (chosen) showPlay(chosen);
     else {
-      if (location.hash === "#seoul") city = "서울";
+      if (location.hash === "#seoul") { city = "서울"; theme = ""; }
+      const catalog = location.hash === "#locations" || location.hash.startsWith("#locations?");
+      if (catalog) {
+        const params = new URLSearchParams(location.hash.split("?")[1] || "");
+        const region = params.get("city"), topic = params.get("theme");
+        city = cities.includes(region) ? region : "전체";
+        theme = journeys.some(group => group.id === topic) ? topic : "";
+        if (!coverScenes().length) theme = "";
+      }
+      const returnToLink = stage && galleryOrigin;
       showGallery();
+      if (catalog && !returnToLink) focusCatalog();
     }
+  }
+  function focusCatalog() {
+    byId("locations").focus({ preventScroll: true });
+    byId("locations").scrollIntoView({block:"start"});
   }
   window.addEventListener("hashchange", route);
   byId("playBack").addEventListener("click", goHome);
@@ -511,7 +577,7 @@
     play.hidden = true;
     gallery.hidden = false;
     document.title = galleryTitle();
-    if (!featuredScene || old || (city !== "전체" && featuredScene.city !== city)) refreshSuggestions();
+    if (!featuredScene || (old && solved(old.id)) || !coverScenes().includes(featuredScene)) refreshFeatured();
     drawGallery();
     if (old) {
       const origin = galleryOrigin && gallery.querySelector(galleryOrigin.selector);
@@ -563,9 +629,7 @@
     const count = foundCount(item.id);
     if (solved(item.id)) message("solvedMsg", 4200);
     else if (count) message(() => t("resumeMsg", { n: count }), 3800);
-    else if (!hasFieldNote(item)) {
-      message(() => t("startMsg") + " " + fieldT("lookFor") + " · " + fieldDetail(item)[0], 5800);
-    } else message("startMsg", 4800);
+    else message("startMsg", 3000);
     viewport.focus({ preventScroll: true });
   }
   function updateSceneText(item) {
@@ -718,7 +782,7 @@
     if (latest) sound = latest.sound === true;
     updateSound();
     if (stage) { clearHint(); renderHabitat(); updateFieldControl(stage); }
-    else { refreshSuggestions(); drawGallery(); }
+    else drawGallery();
   });
   function message(value, duration = 0) {
     clearTimeout(messageTimer);
@@ -764,6 +828,7 @@
     byId("modalContent").innerHTML = content;
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
+    byId("modalContent").scrollTop = 0;
     byId("modalClose").focus();
   }
   byId("modalClose").addEventListener("click", () => dialog.close());
@@ -791,9 +856,11 @@
   function fieldView(scene) {
     const [label, note] = fieldDetail(scene);
     const recorded = hasFieldNote(scene);
+    const control = !stage ? action("field-start",t("quick"),true)
+      : recorded ? action("close",t("backScene"),true) : action("field-nearby",fieldT("approach"),true);
     redrawDialog = () => fieldView(scene);
     openDialog(fieldT(recorded ? "notes" : "lookFor"),
-      `<div class="field-study">${fieldThumbnail(scene, !recorded, true)}<div><small>${escapeHTML(placeName(scene))} · ${escapeHTML(sceneName(scene))}</small><h3>${escapeHTML(label)}</h3><p>${escapeHTML(recorded ? note : fieldT("how"))}</p></div></div><div class="modal-actions">${recorded ? action("album",t("journal")) : ""}${action(recorded ? "close" : "field-nearby",recorded ? t("backScene") : fieldT("approach"),true)}</div>`);
+      `<div class="field-study" data-field-scene="${scene.id}">${fieldThumbnail(scene, !recorded, true)}<div><small>${escapeHTML(placeName(scene))} · ${escapeHTML(sceneName(scene))}</small><h3>${escapeHTML(label)}</h3><p>${escapeHTML(recorded ? note : fieldT("how"))}</p></div></div><div class="modal-actions">${recorded ? action("notes",t("journal")) : ""}${control}</div>`);
   }
   function showFieldReceipt(scene) {
     const [label,note] = fieldDetail(scene);
@@ -819,6 +886,7 @@
     refreshProgress();
   }
   byId("fieldGuide").addEventListener("click", () => fieldView(stage));
+  byId("featureField").addEventListener("click", () => fieldView(displayedFeature));
   byId("closeField").addEventListener("click", () => {
     byId("fieldReceipt").hidden = true;
     viewport.focus({preventScroll:true});
@@ -841,7 +909,7 @@
     openDialog(poseTitle(scene), `${poseGuide(scene, Boolean(stage))}<p>${escapeHTML(t("guideText"))}</p><div class="modal-actions">${action("close", t(stage ? "backScene" : "ok"), true)}</div>`);
   }
   byId("guideButton").addEventListener("click", () => {
-    if (solved(stage.id)) postcard(stage, false);
+    if (solved(stage.id)) postcard(stage);
     else guide();
   });
   byId("galleryGuide").addEventListener("click", guide);
@@ -862,48 +930,78 @@
       ${fieldThumbnail(scene)}
       <figcaption>${origin}<strong>${escapeHTML(label)}</strong><p>${escapeHTML(note)}</p></figcaption></figure>`;
   }
-  function album() {
-    redrawDialog = album;
-    const openPlace = (stage || stageById(lastStage)).placeId;
-    const noted = stages.filter(hasFieldNote).sort((a,b) => (viewedAt[b.id] || 0) - (viewedAt[a.id] || 0));
-    const number = new Intl.NumberFormat(locale);
-    const notes = `<details class="journal-notes" data-place="field-notes">
-      <summary><span>${escapeHTML(fieldT("notes"))}</span> <bdi>${number.format(noted.length)} / ${number.format(stages.length)}</bdi></summary>
-      ${noted.length ? '<div class="journal-pages"></div>' : `<p class="journal-empty">${escapeHTML(fieldT("emptyNotes"))}</p>`}</details>`;
-    const groups = [...places.values()].map(group => {
-      const cards = group.map(s => `<button type="button" class="album-entry" data-album="${s.id}" data-found="${stamps.has(s.id)}"><img class="album-thumb" loading="lazy" src="${artworkUrl(s, true)}" alt=""><span class="album-name">${escapeHTML(sceneName(s))}</span><small class="album-state">${escapeHTML(stamps.has(s.id) ? t("read") : foundCount(s.id) ? t("progress", { n: foundCount(s.id) }) : t("goFind"))}</small></button>`).join("");
-      const first = group[0];
-      const collected = group.filter(s => stamps.has(s.id)).length;
-      return `<details class="album-place" data-place="${first.placeId}" ${first.placeId === openPlace ? "open" : ""}><summary>${escapeHTML(placeName(first))}<small>${escapeHTML(t("stamps", { n: collected, max: group.length }))}</small></summary><div class="album-grid">${cards}</div></details>`;
-    });
-    openDialog(t("journal"), `<div class="album-total"><strong>${escapeHTML(t("stamps", { n: stamps.size, max: stages.length }))}</strong><progress aria-hidden="true" value="${stamps.size}" max="${stages.length}"></progress></div>${notes}${groups.join("")}${previousAlbum()}`);
-    const notesSection = dialog.querySelector(".journal-notes");
-    notesSection.addEventListener("toggle", () => {
-      const pages = notesSection.querySelector(".journal-pages");
-      if (notesSection.open && pages && !pages.hasChildNodes()) {
-        pages.innerHTML = noted.map(scene => journalNote(scene, true)).join("");
-      }
-    });
+  function journalScene(item, collected) {
+    const state = collected ? t("read") : t("progress", { n: foundCount(item.id) });
+    return `<button class="album-entry" type="button" data-album="${item.id}" data-found="${collected}">
+      <span class="album-image"><img class="album-thumb" loading="lazy" src="${artworkUrl(item, true)}" alt="">
+      ${collected ? '<svg class="album-seal" viewBox="0 0 40 40" aria-hidden="true"><use href="#i-journal-stamp"/></svg>' : ""}</span>
+      <span class="album-name"><small>${escapeHTML(placeName(item))}</small>${escapeHTML(sceneName(item))}</span>
+      <span class="album-state">${escapeHTML(state)}</span>
+    </button>`;
   }
-  byId("albumButton").addEventListener("click", album);
-  function postcard(item, celebrate) {
+  function journalStart(notes) {
+    const item = stage || displayedFeature;
+    const detail = notes ? fieldThumbnail(item) : `<img src="${artworkUrl(item, true)}" alt="">`;
+    const subject = notes ? fieldDetail(item)[0] : sceneName(item);
+    const enter = stage ? 'data-action="close"' : `data-start="${item.id}"`;
+    return `<div class="journal-empty">
+      <p>${escapeHTML(notes ? fieldT("guideHelp") : t("emptyPostcards"))}</p>
+      <button type="button" class="journal-start" ${enter}>
+        ${detail}
+        <span><small>${escapeHTML(placeName(item))}</small><strong>${escapeHTML(subject)}</strong>
+        <span>${escapeHTML(stage ? t("backScene") : t("quick"))}</span></span>
+      </button></div>`;
+  }
+  function album(section = !stamps.size && fieldNotes.size ? "notes" : "postcards") {
+    redrawDialog = () => album(section);
+    const number = new Intl.NumberFormat(locale);
+    const tab = (id, label, count) => `<button type="button" data-collection="${id}" aria-pressed="${section === id}" aria-controls="journalPages">
+      <span>${escapeHTML(label)}</span><bdi>${number.format(count)} / ${number.format(stages.length)}</bdi></button>`;
+    const tabs = `<div class="journal-switch" role="group" aria-label="${escapeHTML(t("collection"))}">
+      ${tab("postcards",t("postcards"),stamps.size)}${tab("notes",fieldT("notes"),fieldNotes.size)}</div>`;
+    const notes = section === "notes";
+    const groups = journeys.map(group => {
+      const items = group.places.flatMap(id => places.get(id)).filter(item => notes ? hasFieldNote(item) : stamps.has(item.id));
+      if (!items.length) return "";
+      return `<section class="journal-group"><h3>${escapeHTML(t(group.id))}</h3>
+        ${items.map(item => notes ? journalNote(item,true) : journalScene(item,true)).join("")}</section>`;
+    }).join("");
+    const pending = orderedScenes.filter(item => foundCount(item.id) && !solved(item.id))
+      .sort((a,b) => viewedAt[b.id] - viewedAt[a.id]);
+    const resume = !notes && pending.length ? `<section class="journal-group"><h3>${escapeHTML(t("continuePlay"))}</h3>
+      ${pending.map(item => journalScene(item,false)).join("")}</section>` : "";
+    const empty = !groups && !resume ? journalStart(notes) : "";
+    openDialog(t("journal"), `${tabs}<div id="journalPages">${groups}${resume}${empty}</div>${previousAlbum()}
+      <div class="journal-footer">${action("catalog",t("places"))}</div>`);
+  }
+  byId("albumButton").addEventListener("click", () => album());
+  function postcard(item, occasion = "read") {
     const next = nextUnvisited(item);
-    redrawDialog = () => postcard(item, celebrate);
+    const celebrate = occasion !== "read";
+    const trip = journeyFor(item);
+    const leavesTrip = next && !trip.places.includes(next.placeId);
+    let title = celebrate ? t("celebrate") : t("from", { place: placeName(item) });
+    if (occasion === "collect") {
+      if (!next) title = t("allCollected", { n: new Intl.NumberFormat(locale).format(stages.length) });
+      else if (leavesTrip) title = t("tripComplete", { name: t(trip.id) });
+    }
+    redrawDialog = () => postcard(item, occasion);
     const seal = '<svg class="postcard-seal" viewBox="0 0 40 40" aria-hidden="true"><use href="#i-journal-stamp"/></svg>';
     let actions = "";
     if (next && (celebrate || next.placeId === item.placeId)) {
-      const destination = next.placeId === item.placeId ? sceneName(next) : placeName(next);
+      const destination = leavesTrip ? t(journeyFor(next).id) + " · " + placeName(next)
+        : next.placeId === item.placeId ? sceneName(next) : placeName(next);
       actions += `<a href="#play/${next.id}" data-action="next" data-next-scene="${next.id}" class="modal-action primary">${escapeHTML(t("next", { name: destination }))}</a>`;
     }
     if (!celebrate) actions += action("again", t("again"), !actions);
     actions += action("album", t(celebrate && !next ? "completeAlbum" : "journal"), !actions);
-    actions += action("home", t("places"));
+    actions += action("catalog", t("places"));
     const encore = stamps.size === stages.length && window.AudioContext ? action("encore", t("encore")) : "";
     const collection = t("stamps", { n: stamps.size, max: stages.length });
     const labels = poseLabels(item);
     const impressions = posesFor(item).map((pose, i) => `<li><img src="${pose.image}" alt="${escapeHTML(labels[i])}"></li>`).join("");
     const fieldNote = hasFieldNote(item) ? journalNote(item, false) : "";
-    openDialog(celebrate ? t("celebrate") : t("from", { place: placeName(item) }), `<figure class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${artworkUrl(item)}" alt="">${seal}</div><figcaption class="postcard-text"><div class="postcard-meta"><strong>${escapeHTML(placeName(item))}</strong><small>${escapeHTML(collection)}</small></div><span class="postcard-scene">${escapeHTML(sceneName(item))}</span><p>${escapeHTML(sceneLetter(item))}</p><ul class="postcard-imprints" aria-label="${escapeHTML(poseTitle(item))}">${impressions}</ul>${fieldNote}</figcaption></figure>${encore}<div class="modal-actions postcard-actions">${actions}</div>`);
+    openDialog(title, `<figure class="postcard" data-postcard="${item.id}"><div class="postcard-picture"><img class="postcard-art" src="${artworkUrl(item)}" alt="">${seal}</div><figcaption class="postcard-text"><div class="postcard-meta"><strong>${escapeHTML(placeName(item))}</strong><small>${escapeHTML(collection)}</small></div><span class="postcard-scene">${escapeHTML(sceneName(item))}</span><p>${escapeHTML(sceneLetter(item))}</p><ul class="postcard-imprints" aria-label="${escapeHTML(poseTitle(item))}">${impressions}</ul>${fieldNote}</figcaption></figure>${encore}<div class="modal-actions postcard-actions">${actions}</div>`);
   }
   dialog.addEventListener("click", event => {
     const destination = event.target.closest("[data-next-scene]");
@@ -930,18 +1028,36 @@
       }
       return;
     }
+    if (button.dataset.collection) {
+      album(button.dataset.collection);
+      dialog.querySelector('[data-collection][aria-pressed="true"]').focus({preventScroll:true});
+      return;
+    }
+    if (button.dataset.start) {
+      visit(button.dataset.start, byId("albumButton"));
+      return;
+    }
     if (button.dataset.album) {
       const item = stageById(button.dataset.album);
-      if (stamps.has(item.id)) postcard(item, false);
-      else visit(item.id);
+      if (button.dataset.found === "true") postcard(item);
+      else if (stage === item) dialog.close();
+      else visit(item.id, byId("albumButton"));
       return;
     }
     switch (button.dataset.action) {
       case "field-nearby": exploreFieldArea(); break;
+      case "field-start": visit(dialog.querySelector("[data-field-scene]").dataset.fieldScene, byId("featureField")); break;
       case "close": dialog.close(); break;
-      case "home": goHome(); break;
+      case "notes": album("notes"); break;
+      case "catalog": {
+        dialog.close();
+        galleryOrigin = null;
+        if (location.hash === catalogHash()) focusCatalog();
+        else location.hash = catalogHash();
+        break;
+      }
       case "again": visit(byId("modalContent").querySelector("[data-postcard]").dataset.postcard); break;
-      case "album": album(); break;
+      case "album": album("postcards"); break;
       case "encore": playScore(true); break;
     }
   });
@@ -1119,6 +1235,7 @@
       message(() => t("already", { pose: poseLabels(stage)[target.index] }), 2600);
       return;
     }
+    const alreadyCollected = stamps.has(stage.id);
     rounds[stage.id].found.push(target.pose.id);
     if (solved(stage.id)) stamps.add(stage.id);
     save();
@@ -1133,7 +1250,7 @@
     }
     message(() => t("foundMsg", { pose: poseLabels(stage)[target.index], n: foundCount(stage.id) }), 3300);
     if (sound) playScore(false);
-    if (solved(stage.id)) postcard(stage, true);
+    if (solved(stage.id)) postcard(stage, alreadyCollected ? "replay" : "collect");
   }
   viewport.addEventListener("click", e => {
     if (!dragged && !pointers.size && e.button === 0) search(world(local(e)));
@@ -1141,7 +1258,7 @@
   byId("clueButton").addEventListener("click", () => {
     byId("fieldReceipt").hidden = true;
     markers.querySelector(".observation-marker")?.remove();
-    if (solved(stage.id)) { postcard(stage, true); return; }
+    if (solved(stage.id)) { postcard(stage); return; }
     const target = hintTarget();
     selected = target.pose.id;
     if (shownHint === selected) {
