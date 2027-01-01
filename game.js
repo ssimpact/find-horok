@@ -1206,6 +1206,10 @@
   viewport.addEventListener("pointerup", e => pointers.delete(e.pointerId));
   viewport.addEventListener("lostpointercapture", e => pointers.delete(e.pointerId));
   viewport.addEventListener("pointercancel", e => { pointers.delete(e.pointerId); dragged = true; });
+  // A browser fling can swallow the next tap even though the scene pans by pointer events.
+  viewport.addEventListener("touchmove", event => {
+    if (dragged && event.cancelable) event.preventDefault();
+  }, { passive: false });
 
   // Compact alpha masks keep hit testing on the illustrated pixels, including in an offline file.
   const maskSide = 48;
