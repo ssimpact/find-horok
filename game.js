@@ -106,7 +106,7 @@
   };
   const staticLabels = {
     "#sceneSearch": "searchScenes", "#clearSearch": "clearSearch", ".brand": "title", ".masthead nav": "nav", "#albumButton": "journal", "#galleryGuide": "guide",
-    "#helpButton": "help", ".feature-pager": "browsePlates", "#prevFeature": "previousPlate", "#swapFeature": "nextPlate",
+    "#helpButton": "help", "#coverGuide": "guide", ".feature-pager": "browsePlates", "#prevFeature": "previousPlate", "#swapFeature": "nextPlate",
     "#regionSelect": "filter", "#themeSelect": "themeFilter", "#play": "title",
     "#playBack": "places", "#densitySelect": "density", "#arena": "arena", "#guideButton": "guide",
     "#poseChecklist": "checklist", ".zoom-tools": "zoom", "[data-zoom=out]": "zoomOut",
@@ -385,7 +385,9 @@
   }
 
   function captionCover(scene) {
-    byId("quickStart").href = "#play/" + scene.id;
+    const href = "#play/" + scene.id;
+    byId("quickStart").href = href;
+    byId("coverArt").href = href;
     const art = byId("heroLandscape");
     art.alt = sceneAlt(scene);
     art.style.objectPosition = `${clamp(scene.previewFrame.x,26,74)}% ${scene.id === "palace" ? 0 : scene.previewFrame.y}%`;
@@ -410,7 +412,6 @@
     byId("coverSubject").textContent = fieldDetail(scene)[0];
     const poses = posesFor(scene), labels = poseLabels(scene);
     byId("poseCaption").textContent = t("poses");
-    byId("galleryGuide").setAttribute("aria-label", t("guide"));
     byId("galleryGuide").querySelectorAll("img").forEach((image, index) => {
       image.src = poses[index].image;
       image.alt = labels[index];
@@ -506,10 +507,50 @@
     const trip = journeyFor(from);
     return remaining.find(scene => trip.places.includes(scene.placeId)) || remaining[0];
   }
-  byId("quickStart").addEventListener("click", e => {
+  function openCover(e) {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    visit(displayedFeature.id, e.currentTarget);
+    window.HorokFeedback?.trackMenu("quick_start");
+    visit(displayedFeature.id, byId("quickStart"));
+  }
+  const coverArt = byId("coverArt");
+  // Reserve space for the actual translation, including the full row of five poses.
+  const coverParts = [...gallery.querySelectorAll(".masthead, .feature-slip, #galleryGuide")];
+  const coverSize = new ResizeObserver(() => {
+    if (gallery.hidden) return;
+    const height = coverParts.reduce((sum, part) => sum + part.offsetHeight, 0);
+    coverArt.parentElement.style.setProperty("--cover-copy", height + "px");
+  });
+  coverParts.forEach(part => coverSize.observe(part));
+  let swipeStart = null, swiped = false;
+  coverArt.addEventListener("dragstart", event => event.preventDefault());
+  coverArt.addEventListener("pointerdown", event => {
+    swiped = false;
+    if (!event.isPrimary || event.button !== 0) { swipeStart = null; return; }
+    swipeStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    coverArt.setPointerCapture(event.pointerId);
+  });
+  coverArt.addEventListener("pointercancel", () => { swipeStart = null; });
+  coverArt.addEventListener("pointerup", event => {
+    if (event.pointerId !== swipeStart?.id) return;
+    const dx = event.clientX - swipeStart.x, dy = event.clientY - swipeStart.y;
+    swipeStart = null;
+    swiped = Math.abs(dx) > 10 || Math.abs(dy) > 10;
+    if (Math.abs(dx) > 42 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+      window.HorokFeedback?.trackMenu("scene_swap");
+      turnCover((dx < 0 ? 1 : -1) * (document.dir === "rtl" ? -1 : 1));
+    }
+  });
+  coverArt.addEventListener("click", event => {
+    if (swiped && event.detail) event.preventDefault();
+    else openCover(event);
+  });
+  byId("quickStart").addEventListener("click", openCover);
+  document.querySelector(".feature-pager").addEventListener("keydown", event => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next = (event.key === "ArrowRight") !== (document.dir === "rtl");
+    byId(next ? "swapFeature" : "prevFeature").click();
   });
   byId("prevFeature").addEventListener("click", () => turnCover(-1));
   byId("swapFeature").addEventListener("click", () => turnCover(1));
@@ -629,7 +670,7 @@
     const count = foundCount(item.id);
     if (solved(item.id)) message("solvedMsg", 4200);
     else if (count) message(() => t("resumeMsg", { n: count }), 3800);
-    else message("startMsg", 3000);
+    else message("startMsg", 2400);
     viewport.focus({ preventScroll: true });
   }
   function updateSceneText(item) {
@@ -738,9 +779,13 @@
   function updateClueNote() {
     const target = targets.find(item => item.pose.id === shownHint);
     if (!target) return;
-    byId("clueNote").hidden = false;
+    const note = byId("clueNote");
+    note.hidden = false;
+    note.classList.toggle("above", targetCenter(target).y * scale + offset.y > viewHeight / 2);
+    byId("cluePortrait").src = target.pose.image;
     byId("cluePose").textContent = poseLabels(stage)[target.index];
     byId("clueDetail").textContent = spotHint(stage, target.spot);
+    byId("clueText").scrollTop = 0;
   }
   byId("closeClue").addEventListener("click", () => {
     clearHint();
@@ -906,13 +951,16 @@
   function guide() {
     redrawDialog = guide;
     const scene = stage || displayedFeature;
-    openDialog(poseTitle(scene), `${poseGuide(scene, Boolean(stage))}<p>${escapeHTML(t("guideText"))}</p><div class="modal-actions">${action("close", t(stage ? "backScene" : "ok"), true)}</div>`);
+    const enter = stage ? action("close", t("backScene"), true)
+      : action("guide-start", byId("quickLabel").textContent, true);
+    openDialog(poseTitle(scene), `${poseGuide(scene, Boolean(stage))}<p>${escapeHTML(t("guideText"))}</p><div class="modal-actions">${enter}</div>`);
   }
   byId("guideButton").addEventListener("click", () => {
     if (solved(stage.id)) postcard(stage);
     else guide();
   });
   byId("galleryGuide").addEventListener("click", guide);
+  byId("coverGuide").addEventListener("click", guide);
   function help() {
     redrawDialog = help;
     const instructions = ["help1", "help2", "help3"].map(key => `<li>${escapeHTML(t(key))}</li>`).join("");
@@ -944,8 +992,10 @@
     const detail = notes ? fieldThumbnail(item) : `<img src="${artworkUrl(item, true)}" alt="">`;
     const subject = notes ? fieldDetail(item)[0] : sceneName(item);
     const enter = stage ? 'data-action="close"' : `data-start="${item.id}"`;
+    const writer = notes ? window.PLACE_POSES.suncheon[2] : window.PLACE_POSES.hybe[1];
     return `<div class="journal-empty">
-      <p>${escapeHTML(notes ? fieldT("guideHelp") : t("emptyPostcards"))}</p>
+      <div class="journal-intro"><img src="${writer.image}" alt="">
+        <p>${escapeHTML(notes ? fieldT("guideHelp") : t("emptyPostcards"))}</p></div>
       <button type="button" class="journal-start" ${enter}>
         ${detail}
         <span><small>${escapeHTML(placeName(item))}</small><strong>${escapeHTML(subject)}</strong>
@@ -1045,6 +1095,7 @@
       return;
     }
     switch (button.dataset.action) {
+      case "guide-start": visit(displayedFeature.id, byId("quickStart")); break;
       case "field-nearby": exploreFieldArea(); break;
       case "field-start": visit(dialog.querySelector("[data-field-scene]").dataset.fieldScene, byId("featureField")); break;
       case "close": dialog.close(); break;
