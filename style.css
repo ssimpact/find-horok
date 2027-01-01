@@ -560,6 +560,10 @@ html[lang=ko] :is(.journal-empty p,.journal-detail p,.album-name,.field-study p,
   .zoom-tools button:not(:disabled):hover, .album-entry:hover { background: var(--wash); }
   .pose-guide-list button:hover .pose-name, .pose-chip:hover .pose-name, .clue-action:hover, .zoom-drawer summary:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
+@media (min-width: 1231px) and (max-width: 1440px) {
+  .play-head .back-action { min-width: 44px; justify-content: center; }
+  .play-head .back-action span, .density-control span { display: none; }
+}
 @media (max-width: 1230px) {
   .play-head { min-height: 54px; gap: 8px; }
   .play-heading { padding-inline-start: 10px; }
@@ -577,6 +581,14 @@ html[lang=ko] :is(.journal-empty p,.journal-detail p,.album-name,.field-study p,
   .guide-copy { display: flex; gap: 6px; align-items: center; }
   .guide-copy strong { font-size: 15px; }
 }
+@media (max-width: 900px) {
+  .pose-chip { flex-direction: column; justify-content: flex-start; text-align: center; gap: 2px; min-height: 56px; padding: 2px 1px 3px; }
+  .pose-imprint { width: 42px; height: 40px; }
+  .pose-name { font-size: .75rem; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .icons-only .pose-name { display: none; }
+  .icons-only .pose-chip { justify-content: center; }
+  .icons-only .pose-imprint { width: min(96%,54px); height: 50px; }
+}
 @media (max-width: 660px) {
   .play-head { min-height: 52px; padding-inline: 4px; }
   .play-head .back-action { width: 44px; justify-content: center; padding: 0; }
@@ -587,9 +599,7 @@ html[lang=ko] :is(.journal-empty p,.journal-detail p,.album-name,.field-study p,
   .head-actions { gap: 0; }
   .play-language { max-width: min(30vw,110px); padding-inline: 4px; }
   .play-tools { padding-inline: 8px; grid-template-columns: auto minmax(0, 1fr); }
-  .pose-chip { flex-direction: column; justify-content: flex-start; text-align: center; gap: 2px; min-height: 56px; padding: 2px 1px 3px; }
-  .pose-imprint { width: 42px; height: 40px; }
-  .pose-name { font-size: .75rem; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .field-guide span { min-width: 0; overflow-wrap: anywhere; }
   .tools-right { min-width: 0; gap: 4px; justify-content: flex-end; }
   .mini-guide { min-width: 0; max-width: 100%; gap: 5px; }
   .guide-copy { display: flex; align-items: baseline; gap: 7px; }
@@ -602,7 +612,7 @@ html[lang=ko] :is(.journal-empty p,.journal-detail p,.album-name,.field-study p,
   .pose-guide-list li { grid-column: span 2; }
   .pose-guide-list li:nth-child(4) { grid-column: 2/span 2; }
 }
-@media (max-width: 400px) {
+@media (max-width: 490px) {
   .mini-guide .guide-copy small { display: none; }
   .guide-book { width: 16px; height: 16px; }
   .scene-heading small { white-space: normal; overflow-wrap: anywhere; }
@@ -610,6 +620,13 @@ html[lang=ko] :is(.journal-empty p,.journal-detail p,.album-name,.field-study p,
 }
 @media (max-width: 370px) {
   .play-tools .guide-copy { max-width: 112px; }
+  .play-language { min-width: 44px; justify-content: center; }
+  .play-language > span { display: none; }
+  #playPlace { font-size: 15px; -webkit-line-clamp: 3; }
+  .pose-guide-list { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+  .pose-guide-list li:nth-child(4) { grid-column: span 2; }
+  .pose-guide-list li:last-child { grid-column: 2/span 2; }
+  .pose-guide-list .pose-imprint { width: min(100%,68px); }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   .catalog-tools { position: static; }
@@ -624,6 +641,7 @@ html[lang=ko] :is(.journal-empty p,.journal-detail p,.album-name,.field-study p,
 }
 @media (max-height: 500px) and (orientation: landscape) and (max-width: 950px) {
   .pose-name { display: none; }
+  .field-guide span { display: none; }
 }
 html:not([lang=ko]) :is(.hero h1,.brand b,.location-heading h2,.dialog-heading h2) { letter-spacing: -.022em; }
 html[dir=rtl] :is(.hero h1,.brand b,.location-heading h2,.dialog-heading h2,.chapter-heading h3) { letter-spacing: normal; }

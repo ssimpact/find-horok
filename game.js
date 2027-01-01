@@ -63,24 +63,34 @@
     return [scene.id, names.map(name => normalizeText(name).replaceAll(" ", "")).join(" ")];
   }));
   const localeKey = "hidden-korea.locale.v1";
-  const savedLocale = readStorage(localeKey);
-  function initialLocale() {
-    if (Object.hasOwn(translations.locales, savedLocale)) return savedLocale;
+  const entry = new URLSearchParams(location.search);
+  function supportedLocale(tag) {
+    if (!tag || typeof tag !== "string") return;
+    try {
+      const preference = new Intl.Locale(tag);
+      let code = preference.language;
+      if (code === "zh") code += "-" + preference.maximize().script;
+      if (code === "pt") code = "pt-BR";
+      if (Object.hasOwn(translations.locales, code)) return code;
+    } catch { /* Ignore a malformed language tag in a shared link. */ }
+  }
+  function defaultLocale() {
     // Players from the Korean-default edition may have a journal but no language setting.
     if (readStorage(key) || readStorage("hidden-korea.dodam.v3")) return "ko";
     for (const tag of navigator.languages?.length ? navigator.languages : [navigator.language]) {
-      if (!tag) continue;
-      const preference = new Intl.Locale(tag);
-      const code = preference.language === "zh" ? "zh-" + preference.maximize().script : preference.language;
-      if (Object.hasOwn(translations.locales, code)) return code;
+      const code = supportedLocale(tag);
+      if (code) return code;
     }
     return "en";
   }
-  let locale = initialLocale();
-  function rememberLocale() {
-    try { localStorage.setItem(localeKey, JSON.stringify(locale)); } catch {}
+  function rememberLocale(code) {
+    try { localStorage.setItem(localeKey, JSON.stringify(code)); } catch {}
   }
-  if (savedLocale !== locale) rememberLocale();
+  // Keep the player's preference when opening a link in a different language.
+  const savedLocale = supportedLocale(readStorage(localeKey));
+  const preferredLocale = savedLocale || defaultLocale();
+  if (!savedLocale) rememberLocale(preferredLocale);
+  let locale = supportedLocale(entry.get("lang")) || preferredLocale;
   function t(key, vars = {}) {
     return translations.ui[locale][key].replace(/\{(\w+)\}/g, (_, name) => vars[name]);
   }
@@ -143,7 +153,12 @@
       }));
       select.addEventListener("change", () => {
         locale = select.value;
-        rememberLocale();
+        rememberLocale(locale);
+        const url = new URL(location.href);
+        if (url.searchParams.has("lang")) {
+          url.searchParams.set("lang", locale);
+          history.replaceState(history.state, "", url);
+        }
         applyStaticText();
         if (stage) {
           updateSceneText(stage);
@@ -237,9 +252,10 @@
     return items || postcards ? `<p class="old-record">${escapeHTML(t("legacy", { n: items, p: postcards }))}</p>` : "";
   }
 
+  let featuredScene = !location.hash || location.hash === "#map" ? stageById(entry.get("scene")) : null;
+  const coverCity = featuredScene?.city || "서울";
   let city = "전체";
   let theme = "";
-  let featuredScene = null;
   let displayedFeature = null;
   let pendingFeature = null;
   const printPlaces = new Set(["palace", "gwangjang", "seongsu", "gamcheon", "seongsan"]);
@@ -268,7 +284,7 @@
   }
   function coverScenes() {
     const chapter = journeys.find(item => item.id === theme);
-    const region = city === "전체" && !chapter ? "서울" : city;
+    const region = city === "전체" && !chapter ? coverCity : city;
     return orderedScenes.filter(scene => (region === "전체" || scene.city === region)
       && (!chapter || chapter.places.includes(scene.placeId)));
   }
@@ -693,8 +709,22 @@
     byId("sceneSwap").title = swapTitle;
     byId("sceneSwap").setAttribute("aria-label", swapTitle);
     const labels = poseLabels(item);
-    [...checklist.children].forEach((chip, i) => { chip.querySelector(".pose-name").textContent = labels[i]; });
+    [...checklist.children].forEach((chip, i) => {
+      chip.querySelector(".pose-name").textContent = labels[i];
+      chip.title = labels[i];
+    });
+    fitPoseLabels();
   }
+  function fitPoseLabels() {
+    if (!stage) return;
+    checklist.classList.remove("icons-only");
+    // If names need more than two lines, keep all five pictures legible.
+    // The guide and the clue still give the full name in the player's language.
+    if ([...checklist.querySelectorAll(".pose-name")].some(label =>
+      label.clientHeight && label.scrollHeight > label.clientHeight + 1
+    )) checklist.classList.add("icons-only");
+  }
+  window.addEventListener("resize", fitPoseLabels);
   function sprite(layer, art, spot, height, className) {
     const img = document.createElement("img");
     img.alt = "";
